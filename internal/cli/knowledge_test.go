@@ -9,7 +9,7 @@ import (
 
 func TestKnowledgeCommandsEndToEnd(t *testing.T) {
 	skipShort(t)
-	_, root, run := newCLIMCPProject(t, envFrom(map[string]string{}))
+	_, root, run := newCLIMCPProject(t, knowledgeTestEnv(t))
 
 	stdout, stderr, code := run("knowledge", ":new", "backend")
 	if code != 0 || stderr != "" || !strings.Contains(stdout, "backend") {
@@ -57,7 +57,7 @@ func TestKnowledgeCommandsEndToEnd(t *testing.T) {
 
 func TestKnowledgeRejectsReservedAndUnsafeNames(t *testing.T) {
 	skipShort(t)
-	_, _, run := newCLIMCPProject(t, envFrom(map[string]string{}))
+	_, _, run := newCLIMCPProject(t, knowledgeTestEnv(t))
 
 	stdout, _, code := run("--json", "knowledge", ":new", "main")
 	if code != 1 || !strings.Contains(stdout, "E_KNOWLEDGE_RESERVED") {
@@ -71,7 +71,7 @@ func TestKnowledgeRejectsReservedAndUnsafeNames(t *testing.T) {
 
 func TestKnowledgeCommandsRefreshProjectIndex(t *testing.T) {
 	skipShort(t)
-	_, root, run := newCLIMCPProject(t, envFrom(map[string]string{}))
+	_, root, run := newCLIMCPProject(t, knowledgeTestEnv(t))
 	if stdout, stderr, code := run("agent", ":add", "--mode", "project", "claude"); code != 0 {
 		t.Fatalf("agent :add = %q/%q/%d", stdout, stderr, code)
 	}
@@ -112,4 +112,21 @@ func mustReadFile(t *testing.T, path string) []byte {
 		t.Fatalf("read %s: %v", path, err)
 	}
 	return data
+}
+
+// knowledgeTestEnv isolates the git identity (through a temporary HOME with a
+// .gitconfig) and the config folders, like TestMCPJSONListAndToggle does in
+// mcp_test.go, so the tests do not depend on the machine's global git config.
+func knowledgeTestEnv(t *testing.T) func(string) string {
+	t.Helper()
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, ".gitconfig"),
+		[]byte("[user]\n\tname = Trama E2E\n\temail = trama@example.com\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	cfg := t.TempDir()
+	return envFrom(map[string]string{"APPDATA": cfg, "XDG_CONFIG_HOME": cfg, "HOME": cfg})
 }
