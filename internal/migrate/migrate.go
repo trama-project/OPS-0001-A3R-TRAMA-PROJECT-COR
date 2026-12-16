@@ -14,6 +14,7 @@ import (
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/loompath"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/store"
 )
 
@@ -21,6 +22,7 @@ import (
 const (
 	KindManifest  = "loom"
 	KindKnowledge = "knowledge"
+	KindMCP       = "mcp"
 	KindPointer   = "pointer"
 	KindState     = "state"
 	KindConfig    = "config"
@@ -47,18 +49,81 @@ type Registry struct {
 	migrations map[string]map[int]Migration
 }
 
-// NewRegistry returns a registry with the v1 formats and no migrations.
+// NewRegistry returns a registry with the current formats and the production
+// migrations.
 func NewRegistry() *Registry {
-	return &Registry{
+	r := &Registry{
 		supported: map[string]int{
 			KindManifest:  format.SupportedManifestFormat,
 			KindKnowledge: format.SupportedKnowledgeFormat,
+			KindMCP:       2,
 			KindPointer:   format.SupportedPointerFormat,
 			KindState:     format.SupportedStateFormat,
 			KindConfig:    1, // config.SupportedFormat; kept here to avoid a cycle
 		},
 		migrations: map[string]map[int]Migration{},
 	}
+	r.registerProduction()
+	return r
+}
+
+// registerProduction adds the migrations that ship with the binary: the
+// manifest 1→2 step only raises the format, because every 1.x repo already
+// names its knowledge.
+func (r *Registry) registerProduction() {
+	_ = r.Add(KindManifest, Migration{From: 1, Apply: func(data []byte) ([]byte, error) {
+		var doc map[string]any
+		if err := json.Unmarshal(data, &doc); err != nil {
+			return nil, formatInvalid(KindManifest)
+		}
+		doc["format"] = 2
+		if repos, ok := doc["repos"].([]any); ok {
+			for _, item := range repos {
+				repo, ok := item.(map[string]any)
+				if !ok {
+					continue
+				}
+				if value, _ := repo["knowledge"].(string); value == "" {
+					repo["knowledge"] = "main"
+				}
+			}
+		}
+		return json.MarshalIndent(doc, "", "  ")
+	}})
+	_ = r.Add(KindMCP, Migration{From: 1, Apply: migrateMCP1to2})
+}
+
+// migrateMCP1to2 removes the repos filter of format 1. A concrete list cannot
+// be translated without guessing a layer, so it stops with E_MIGRATION_MCP_REPOS
+// and asks the user to move the file first.
+func migrateMCP1to2(data []byte) ([]byte, error) {
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, formatInvalid(KindMCP)
+	}
+	repos, ok := doc["repos"]
+	if ok {
+		if list, isList := repos.([]any); !isList || len(list) != 1 || list[0] != "*" {
+			return nil, failure.New(failure.CodeMigrationMCPRepos, "error.migration.mcp_repos",
+				map[string]string{"name": "", "repos": describeRepos(list)})
+		}
+	}
+	delete(doc, "repos")
+	doc["format"] = 2
+	return json.MarshalIndent(doc, "", "  ")
+}
+
+// describeRepos renders a repo list for the error parameters.
+func describeRepos(value any) string {
+	list, ok := value.([]any)
+	if !ok {
+		return fmt.Sprint(value)
+	}
+	parts := make([]string, 0, len(list))
+	for _, item := range list {
+		parts = append(parts, fmt.Sprint(item))
+	}
+	return strings.Join(parts, ", ")
 }
 
 // SetSupported overrides the supported format of kind (tests inject new kinds).
@@ -231,11 +296,36 @@ func (r *Registry) Pending(root, configPath string) ([]FileStatus, error) {
 	files = append(files, manifest)
 
 	knowledge, _, _, err := r.pendingFile(KindKnowledge,
-		filepath.Join(root, "loom", "knowledge", "main", "knowledge.json"), true)
+		loompath.File(filepath.Join(root, "loom"), loompath.Main, "knowledge.json"), true)
 	if err != nil {
 		return nil, err
 	}
 	files = append(files, knowledge)
+
+	if layers, err := os.ReadDir(filepath.Join(root, "loom", loompath.Root)); err == nil {
+		for _, layer := range layers {
+			if !layer.IsDir() {
+				continue
+			}
+			dir := filepath.Join(root, "loom", loompath.Root, layer.Name(), "mcp")
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				continue
+			}
+			for _, entry := range entries {
+				if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".json") {
+					continue
+				}
+				status, _, ok, err := r.pendingFile(KindMCP, filepath.Join(dir, entry.Name()), false)
+				if err != nil {
+					return nil, err
+				}
+				if ok {
+					files = append(files, status)
+				}
+			}
+		}
+	}
 
 	var header struct {
 		Repos []struct {

@@ -13,6 +13,7 @@ import (
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/loompath"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/materialize"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/mcp"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/urlnorm"
@@ -20,15 +21,14 @@ import (
 
 // MCP warning and doctor finding codes of SPEC §17.
 const (
-	WMCPInvalid        = "W_MCP_INVALID"
-	WMCPUntrusted      = "W_MCP_UNTRUSTED"
-	WMCPUnknownRepo    = "W_MCP_UNKNOWN_REPO"
-	WMCPVarMissing     = "W_MCP_VAR_MISSING"
-	WMCPVarChars       = "W_MCP_VAR_CHARS"
-	WMCPRepoReferenced = "W_MCP_REPO_REFERENCED"
-	WMCPExeMissing     = "W_MCP_EXE_MISSING"
-	DoctorMCPInvalid   = "mcp.invalid"
-	DoctorMCPRestart   = "mcp.restart"
+	WMCPInvalid          = "W_MCP_INVALID"
+	WMCPMigrationPending = "W_MCP_MIGRATION_PENDING"
+	WMCPUntrusted        = "W_MCP_UNTRUSTED"
+	WMCPVarMissing       = "W_MCP_VAR_MISSING"
+	WMCPVarChars         = "W_MCP_VAR_CHARS"
+	WMCPExeMissing       = "W_MCP_EXE_MISSING"
+	DoctorMCPInvalid     = "mcp.invalid"
+	DoctorMCPRestart     = "mcp.restart"
 )
 
 // MCPOptions are the decisions the caller injects: the trust prompt, the
@@ -64,27 +64,60 @@ func (p mcpPlan) selection(agent mcpAgent, repo string, opts MCPOptions) materia
 	}
 }
 
-// loadMCP reads every canonical definition and turns invalid files into
-// warnings. It never fails because one definition is invalid.
-func loadMCP(root string) ([]mcp.Definition, []materialize.Warning, error) {
-	dir := filepath.Join(root, "loom", "knowledge", "main", "mcp")
-	defs, invalid, err := mcp.Load(dir)
+// layeredDefinition is one canonical server with the knowledge that holds it.
+type layeredDefinition struct {
+	Layer string
+	Def   mcp.Definition
+}
+
+// loadMCP reads every canonical definition of every knowledge layer. A broken
+// file becomes a warning and never fails the caller.
+func loadMCP(root string) ([]layeredDefinition, []materialize.Warning, error) {
+	loom := filepath.Join(root, "loom")
+	names, err := knowledgeListDir(loom)
 	if err != nil {
 		return nil, nil, err
 	}
+	var defs []layeredDefinition
 	var warnings []materialize.Warning
-	for _, item := range invalid {
-		warnings = append(warnings, materialize.Warning{Code: WMCPInvalid,
-			Params: map[string]string{"name": item.Name, "reason": item.Reason}})
+	for _, name := range names {
+		found, invalid, err := mcp.Load(loompath.File(loom, name, "mcp"))
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, item := range invalid {
+			code := WMCPInvalid
+			params := map[string]string{"name": item.Name, "reason": item.Reason}
+			if item.MigrationPending {
+				code = WMCPMigrationPending
+				params = map[string]string{"name": item.Name}
+			}
+			warnings = append(warnings, materialize.Warning{Code: code, Params: params})
+		}
+		for _, def := range found {
+			defs = append(defs, layeredDefinition{Layer: name, Def: def})
+		}
 	}
 	return defs, warnings, nil
+}
+
+// effectiveMCP returns the servers that reach one destination: main first and
+// the repository layer last, so an added layer wins a name clash.
+func effectiveMCP(layers []layeredDefinition, layer string) map[string]mcp.Definition {
+	out := map[string]mcp.Definition{}
+	for _, item := range layers {
+		if item.Layer == loompath.Main || item.Layer == layer {
+			out[item.Def.Name] = item.Def
+		}
+	}
+	return out
 }
 
 // buildMCPPlan applies selection, personal opt-out and trust. Trust is stored
 // in state before the caller saves it. A local server without an injected
 // confirmer is not trusted and is reported, never materialized.
 func buildMCPPlan(root string, st *format.State, manifest format.Manifest, agents []mcpAgent, opts MCPOptions) (mcpPlan, []materialize.Warning, error) {
-	defs, warnings, err := loadMCP(root)
+	layers, warnings, err := loadMCP(root)
 	if err != nil {
 		return mcpPlan{}, warnings, err
 	}
@@ -92,26 +125,21 @@ func buildMCPPlan(root string, st *format.State, manifest format.Manifest, agent
 	if goos == "" {
 		goos = runtime.GOOS
 	}
-	loomDir := filepath.Join(root, "loom")
-	kept := defs[:0]
-	for _, def := range defs {
-		if def.AppliesToOS(goos) {
-			kept = append(kept, def)
+	var usable []layeredDefinition
+	for _, item := range layers {
+		if item.Def.AppliesToOS(goos) {
+			usable = append(usable, item)
 		}
 	}
-	defs = kept
 
-	known := make(map[string]bool, len(manifest.Repos))
+	repoLayer := map[string]string{}
 	for _, repo := range manifest.Repos {
-		known[repo.Name] = true
+		repoLayer[repo.Name] = repo.KnowledgeName()
 	}
-	for _, def := range defs {
-		for _, repo := range def.Repos {
-			if repo != "*" && !known[repo] {
-				warnings = append(warnings, materialize.Warning{Code: WMCPUnknownRepo,
-					Params: map[string]string{"name": def.Name, "repo": repo}})
-			}
-		}
+	mainDefs := effectiveMCP(usable, loompath.Main)
+	byRepoDefs := map[string]map[string]mcp.Definition{}
+	for _, repo := range manifest.Repos {
+		byRepoDefs[repo.Name] = effectiveMCP(usable, repoLayer[repo.Name])
 	}
 
 	disabled := make(map[string]bool, len(st.MCPDisabled))
@@ -119,40 +147,37 @@ func buildMCPPlan(root string, st *format.State, manifest format.Manifest, agent
 		disabled[name] = true
 	}
 
-	applies := func(def mcp.Definition, agent mcpAgent) bool {
-		if agent.Mode == "project" {
-			return def.AppliesToAny(known)
-		}
-		for _, repo := range agent.Repos {
-			if def.AppliesTo(repo) {
-				return true
+	reaches := func(def mcp.Definition) bool {
+		for _, agent := range agents {
+			if agent.Mode == "project" {
+				if _, ok := mainDefs[def.Name]; ok {
+					return true
+				}
+				continue
+			}
+			for _, repo := range agent.Repos {
+				if current, ok := byRepoDefs[repo][def.Name]; ok && current.Name == def.Name {
+					return true
+				}
 			}
 		}
 		return false
 	}
 
 	var untrusted []string
-	for i := range defs {
-		def := defs[i]
-		if disabled[def.Name] || def.Type != mcp.TypeLocal {
-			continue
-		}
-		eligible := false
-		for _, agent := range agents {
-			if applies(def, agent) {
-				eligible = true
-				break
-			}
-		}
-		if !eligible {
+	seenUntrusted := map[string]bool{}
+	for _, item := range usable {
+		def := item.Def
+		if disabled[def.Name] || def.Type != mcp.TypeLocal || !reaches(def) {
 			continue
 		}
 		hash := mcp.TrustHash(def)
-		if st.MCPTrust[def.Name] == hash {
+		if st.MCPTrust[def.Name] == hash || seenUntrusted[def.Name] {
 			continue
 		}
 		trusted := false
 		if opts.Confirm != nil {
+			loomDir := filepath.Join(root, "loom")
 			resolved := mcp.ResolveLoom(def, loomDir)
 			ok, err := opts.Confirm(mcp.TrustRequest{
 				Name:    def.Name,
@@ -173,6 +198,7 @@ func buildMCPPlan(root string, st *format.State, manifest format.Manifest, agent
 			continue
 		}
 		untrusted = append(untrusted, def.Name)
+		seenUntrusted[def.Name] = true
 	}
 	sort.Strings(untrusted)
 	if len(untrusted) > 0 {
@@ -180,24 +206,41 @@ func buildMCPPlan(root string, st *format.State, manifest format.Manifest, agent
 			Params: map[string]string{"names": strings.Join(untrusted, ", ")}})
 	}
 
-	plan := mcpPlan{ByRepo: map[string][]mcp.Definition{}}
-	for _, def := range defs {
+	loomDir := filepath.Join(root, "loom")
+	allowed := func(def mcp.Definition) bool {
 		if disabled[def.Name] {
-			continue
+			return false
 		}
-		if def.Type == mcp.TypeLocal && st.MCPTrust[def.Name] != mcp.TrustHash(def) {
-			continue
-		}
-		for _, repo := range manifest.Repos {
-			if def.AppliesTo(repo.Name) {
+		return def.Type != mcp.TypeLocal || st.MCPTrust[def.Name] == mcp.TrustHash(def)
+	}
+	plan := mcpPlan{ByRepo: map[string][]mcp.Definition{}}
+	for _, repo := range manifest.Repos {
+		for _, def := range sortedDefinitions(byRepoDefs[repo.Name]) {
+			if allowed(def) {
 				plan.ByRepo[repo.Name] = append(plan.ByRepo[repo.Name], mcp.ResolveLoom(def, loomDir))
 			}
 		}
-		if def.AppliesToAny(known) {
+	}
+	for _, def := range sortedDefinitions(mainDefs) {
+		if allowed(def) {
 			plan.Project = append(plan.Project, mcp.ResolveLoom(def, loomDir))
 		}
 	}
 	return plan, warnings, nil
+}
+
+// sortedDefinitions returns the values of a name→definition map in name order.
+func sortedDefinitions(values map[string]mcp.Definition) []mcp.Definition {
+	names := make([]string, 0, len(values))
+	for name := range values {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	out := make([]mcp.Definition, 0, len(names))
+	for _, name := range names {
+		out = append(out, values[name])
+	}
+	return out
 }
 
 // mcpKeepTargets returns the .mcp.json targets the plan wants to keep, so the
@@ -215,6 +258,7 @@ func mcpKeepTargets(entries []materialize.Entry) map[string]bool {
 // MCPStatus is one row of mcp :list.
 type MCPStatus struct {
 	Name       string
+	Layer      string
 	Type       string
 	OS         []string
 	Repos      []string
@@ -240,22 +284,9 @@ func ListMCP(root string, policy urlnorm.Policy) ([]MCPStatus, []materialize.War
 	if err != nil {
 		return nil, nil, err
 	}
-	defs, warnings, err := loadMCP(dir)
+	layers, warnings, err := loadMCP(dir)
 	if err != nil {
 		return nil, nil, err
-	}
-
-	known := make(map[string]bool, len(manifest.Repos))
-	for _, repo := range manifest.Repos {
-		known[repo.Name] = true
-	}
-	for _, def := range defs {
-		for _, repo := range def.Repos {
-			if repo != "*" && !known[repo] {
-				warnings = append(warnings, materialize.Warning{Code: WMCPUnknownRepo,
-					Params: map[string]string{"name": def.Name, "repo": repo}})
-			}
-		}
 	}
 
 	disabled := map[string]bool{}
@@ -263,15 +294,27 @@ func ListMCP(root string, policy urlnorm.Policy) ([]MCPStatus, []materialize.War
 		disabled[name] = true
 	}
 	agents := mcpAgentList(dir, st, policy)
+	repoLayer := map[string]string{}
+	for _, repo := range manifest.Repos {
+		repoLayer[repo.Name] = repo.KnowledgeName()
+	}
 
-	statuses := make([]MCPStatus, 0, len(defs))
+	statuses := make([]MCPStatus, 0, len(layers))
 	loomDir := filepath.Join(dir, "loom")
-	for _, def := range defs {
+	for _, item := range layers {
+		def := item.Def
+		var repos []string
+		for _, repo := range manifest.Repos {
+			if item.Layer == loompath.Main || repoLayer[repo.Name] == item.Layer {
+				repos = append(repos, repo.Name)
+			}
+		}
 		status := MCPStatus{
 			Name:       def.Name,
+			Layer:      item.Layer,
 			Type:       def.Type,
 			OS:         append([]string(nil), def.OS...),
-			Repos:      append([]string(nil), def.Repos...),
+			Repos:      repos,
 			References: def.References(),
 			Trusted:    def.Type != mcp.TypeLocal || st.MCPTrust[def.Name] == mcp.TrustHash(def),
 			Disabled:   disabled[def.Name],
@@ -284,19 +327,17 @@ func ListMCP(root string, policy urlnorm.Policy) ([]MCPStatus, []materialize.War
 		}
 		if !status.Disabled && status.Trusted {
 			for _, agent := range agents {
-				reaches := false
 				if agent.Mode == "project" {
-					reaches = def.AppliesToAny(known)
-				} else {
-					for _, repo := range agent.Repos {
-						if def.AppliesTo(repo) {
-							reaches = true
-							break
-						}
+					if item.Layer == loompath.Main {
+						status.Agents = append(status.Agents, agent.Name)
 					}
+					continue
 				}
-				if reaches {
-					status.Agents = append(status.Agents, agent.Name)
+				for _, repo := range agent.Repos {
+					if repoLayer[repo] == item.Layer {
+						status.Agents = append(status.Agents, agent.Name)
+						break
+					}
 				}
 			}
 		}
@@ -354,8 +395,8 @@ func SetMCPEnabled(r gitx.Runner, opts MCPStateOptions) (MCPStateResult, error) 
 		return MCPStateResult{}, err
 	}
 	found := false
-	for _, def := range defs {
-		if def.Name == opts.Name {
+	for _, item := range defs {
+		if item.Def.Name == opts.Name {
 			found = true
 			break
 		}
@@ -430,7 +471,8 @@ func mcpUnknown(name string) *failure.Error {
 }
 
 // mcpSecretSuspects returns the changed canonical definitions that carry a
-// literal value in env or headers, or literal credentials in their URL.
+// literal value in env or headers, or literal credentials in their URL. A
+// canonical definition lives in knowledge/<layer>/mcp/<name>.json.
 func mcpSecretSuspects(loom string, changes []string) ([]string, error) {
 	var suspects []string
 	seen := map[string]bool{}
@@ -441,7 +483,7 @@ func mcpSecretSuspects(loom string, changes []string) ([]string, error) {
 		}
 		for _, name := range names {
 			clean := filepath.ToSlash(name)
-			if seen[clean] || !strings.HasPrefix(clean, "knowledge/main/mcp/") || path.Ext(clean) != ".json" {
+			if seen[clean] || !isMCPPath(clean) {
 				continue
 			}
 			seen[clean] = true
@@ -460,21 +502,9 @@ func mcpSecretSuspects(loom string, changes []string) ([]string, error) {
 	return suspects, nil
 }
 
-// repoMCPWarnings reports the definitions that name a repo being removed.
-func repoMCPWarnings(root, repo string) []Warning {
-	defs, _, err := loadMCP(root)
-	if err != nil {
-		return nil
-	}
-	var warnings []Warning
-	for _, def := range defs {
-		for _, name := range def.Repos {
-			if name == repo {
-				warnings = append(warnings, Warning{Code: WMCPRepoReferenced,
-					Params: map[string]string{"name": def.Name, "repo": repo}})
-				break
-			}
-		}
-	}
-	return warnings
+// isMCPPath reports knowledge/<layer>/mcp/<name>.json.
+func isMCPPath(clean string) bool {
+	parts := strings.Split(clean, "/")
+	return len(parts) == 4 && parts[0] == loompath.Root && parts[2] == "mcp" &&
+		format.SafeName(parts[1]) && path.Ext(parts[3]) == ".json"
 }

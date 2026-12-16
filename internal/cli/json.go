@@ -203,6 +203,7 @@ type skillUpdateData struct {
 
 type mcpData struct {
 	Name       string   `json:"name"`
+	Layer      string   `json:"layer"`
 	Type       string   `json:"type"`
 	OS         []string `json:"os,omitempty"`
 	Repos      []string `json:"repos"`
@@ -277,6 +278,43 @@ type settleData struct {
 	Path    string `json:"path,omitempty"`
 	All     bool   `json:"all"`
 	Settled int    `json:"settled"`
+}
+
+type knowledgeInfoData struct {
+	Name      string   `json:"name"`
+	Path      string   `json:"path"`
+	Repos     []string `json:"repos"`
+	Skills    []string `json:"skills"`
+	Commands  int      `json:"commands"`
+	Subagents int      `json:"subagents"`
+	MCP       int      `json:"mcp"`
+	Agents    int      `json:"agents,omitempty"`
+	Entries   int      `json:"entries,omitempty"`
+}
+
+type knowledgeAssignData struct {
+	Repo      string `json:"repo"`
+	Knowledge string `json:"knowledge"`
+	Agents    int    `json:"agents"`
+	Entries   int    `json:"entries"`
+}
+
+type knowledgeRemoveData struct {
+	Knowledge string   `json:"knowledge"`
+	Files     []string `json:"files"`
+	Removed   int      `json:"removed"`
+	Cancelled bool     `json:"cancelled"`
+	Agents    int      `json:"agents,omitempty"`
+	Entries   int      `json:"entries,omitempty"`
+}
+
+type skillToggleData struct {
+	Skill     string `json:"skill"`
+	Knowledge string `json:"knowledge"`
+	Enabled   bool   `json:"enabled"`
+	Changed   bool   `json:"changed"`
+	Agents    int    `json:"agents"`
+	Entries   int    `json:"entries"`
 }
 
 type importData struct {
@@ -726,6 +764,18 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 				return fail(err)
 			}
 			return write(true, map[string]string{"skill": result.ID}, nil, materializeWarnings(lang, result.Warnings))
+		case "enable", "disable":
+			if err := migrate.EnsureNoPending(root); err != nil {
+				return fail(err)
+			}
+			enable := action.Name == "enable"
+			result, err := ops.SetSkillSelection(runner, root, action.Mod("knowledge"), *action.Arg, enable, policy)
+			if err != nil {
+				return fail(err)
+			}
+			return write(true, skillToggleData{Skill: result.Skill, Knowledge: result.Knowledge,
+				Enabled: result.Enabled, Changed: result.Changed, Agents: result.Agents, Entries: result.Entries},
+				nil, materializeWarnings(lang, result.Warnings))
 		}
 	case "loom":
 		runner, root, err := openProject()
@@ -771,6 +821,67 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 			return fail(err)
 		}
 		switch action.Name {
+		case "new":
+			if err := migrate.EnsureNoPending(root); err != nil {
+				return fail(err)
+			}
+			info, err := ops.NewKnowledge(root, *action.Arg)
+			if err != nil {
+				return fail(err)
+			}
+			linked, err := ops.LinkProject(runner, ops.ProjectLinkOptions{Root: root, URLPolicy: policy})
+			if err != nil {
+				return fail(err)
+			}
+			return write(true, knowledgeInfoData{Name: info.Name, Path: info.Path,
+				Agents: linked.Agents, Entries: linked.Entries}, nil, materializeWarnings(lang, linked.Warnings))
+		case "assign":
+			to := action.Mod("to")
+			if to == "" {
+				return fail(failure.New(failure.CodeCLIMissingValue, "error.cli.missing_value",
+					map[string]string{"flag": "--to"}))
+			}
+			if err := migrate.EnsureNoPending(root); err != nil {
+				return fail(err)
+			}
+			result, err := ops.AssignKnowledge(runner, root, *action.Arg, to, policy)
+			if err != nil {
+				return fail(err)
+			}
+			return write(true, knowledgeAssignData{Repo: result.Repo, Knowledge: result.Knowledge,
+				Agents: result.Agents, Entries: result.Entries}, nil, materializeWarnings(lang, result.Warnings))
+		case "list":
+			infos, err := ops.ListKnowledge(root, policy)
+			if err != nil {
+				return fail(err)
+			}
+			var data []knowledgeInfoData
+			for _, info := range infos {
+				data = append(data, knowledgeInfoData{
+					Name: info.Name, Path: info.Path, Repos: info.Repos, Skills: info.Skills,
+					Commands: info.Commands, Subagents: info.Agents, MCP: info.MCP,
+				})
+			}
+			return write(true, data, nil, nil)
+		case "remove":
+			if err := migrate.EnsureNoPending(root); err != nil {
+				return fail(err)
+			}
+			result, err := ops.RemoveKnowledge(root, *action.Arg, func([]string) (bool, error) { return false, nil }, policy)
+			if err != nil {
+				return fail(err)
+			}
+			data := knowledgeRemoveData{Knowledge: result.Name, Files: result.Files,
+				Removed: result.Removed, Cancelled: result.Removed == 0}
+			if result.Removed > 0 {
+				linked, err := ops.LinkProject(runner, ops.ProjectLinkOptions{Root: root, URLPolicy: policy})
+				if err != nil {
+					return fail(err)
+				}
+				data.Agents, data.Entries = linked.Agents, linked.Entries
+				return write(true, data, nil, materializeWarnings(lang, linked.Warnings))
+			}
+			return write(true, data, nil, nil)
 		case "imports":
 			entries, err := ops.ListImports(root, action.Mod("all") == "true")
 			if err != nil {
@@ -837,7 +948,7 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 			var data []mcpData
 			for _, status := range statuses {
 				data = append(data, mcpData{
-					Name: status.Name, Type: status.Type, OS: status.OS, Repos: status.Repos, Target: status.Target,
+					Name: status.Name, Layer: status.Layer, Type: status.Type, OS: status.OS, Repos: status.Repos, Target: status.Target,
 					References: status.References, Trusted: status.Trusted, Disabled: status.Disabled,
 					Agents: status.Agents,
 				})
@@ -1007,12 +1118,10 @@ func warningMessage(lang string, warning materialize.Warning) string {
 		return i18n.T(lang, "warn.import.nothing", nil)
 	case ops.WMCPInvalid:
 		return i18n.T(lang, "warn.mcp.invalid", params)
+	case ops.WMCPMigrationPending:
+		return i18n.T(lang, "warn.mcp.migration_pending", params)
 	case ops.WMCPUntrusted:
 		return i18n.T(lang, "warn.mcp.untrusted", params)
-	case ops.WMCPUnknownRepo:
-		return i18n.T(lang, "warn.mcp.unknown_repo", params)
-	case ops.WMCPRepoReferenced:
-		return i18n.T(lang, "warn.mcp.repo_referenced", params)
 	case ops.WMCPVarMissing:
 		return i18n.T(lang, "warn.mcp.var_missing", params)
 	case ops.WMCPVarChars:

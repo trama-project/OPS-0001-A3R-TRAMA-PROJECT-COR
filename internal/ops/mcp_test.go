@@ -29,12 +29,11 @@ func TestMCPLocalTrustedMaterializesBothAgents(t *testing.T) {
 		t.Fatalf("AddRepo: %v", err)
 	}
 	writeMCP(t, root, "db", `{
-  "format": 1,
+  "format": 2,
   "type": "local",
   "command": "npx",
   "args": ["-y", "server"],
-  "env": {"DB_HOST": "${DB_HOST}"},
-  "repos": ["api"]
+  "env": {"DB_HOST": "${DB_HOST}"}
 }`)
 
 	asked := 0
@@ -118,7 +117,7 @@ func TestMCPUntrustedIsSkipped(t *testing.T) {
 	if _, err := ops.AddRepo(r, ops.AddRepoOptions{Root: root, URL: fileURL(bare), URLPolicy: allowFile}); err != nil {
 		t.Fatalf("AddRepo: %v", err)
 	}
-	writeMCP(t, root, "db", `{"format":1,"type":"local","command":"npx","repos":["api"]}`)
+	writeMCP(t, root, "db", `{"format":2,"type":"local","command":"npx"}`)
 
 	result, err := ops.AddAgent(r, ops.AgentAddOptions{Root: root, Name: "claude", URLPolicy: allowFile})
 	if err != nil {
@@ -146,8 +145,8 @@ func TestMCPOSFilterSelectsMaterialization(t *testing.T) {
 	if _, err := ops.AddRepo(r, ops.AddRepoOptions{Root: root, URL: fileURL(bare), URLPolicy: allowFile}); err != nil {
 		t.Fatalf("AddRepo: %v", err)
 	}
-	writeMCP(t, root, "win", `{"format":1,"type":"remote","url":"https://win.example.com/mcp","os":["windows"],"repos":["api"]}`)
-	writeMCP(t, root, "lin", `{"format":1,"type":"remote","url":"https://lin.example.com/mcp","os":["linux"],"repos":["api"]}`)
+	writeMCP(t, root, "win", `{"format":2,"type":"remote","url":"https://win.example.com/mcp","os":["windows"]}`)
+	writeMCP(t, root, "lin", `{"format":2,"type":"remote","url":"https://lin.example.com/mcp","os":["linux"]}`)
 
 	if _, err := ops.AddAgent(r, ops.AgentAddOptions{
 		Root: root, Name: "claude", MCP: ops.MCPOptions{GOOS: "linux"}, URLPolicy: allowFile,
@@ -183,7 +182,7 @@ func TestMCPUnknownOSIsInvalid(t *testing.T) {
 	if _, err := ops.AddRepo(r, ops.AddRepoOptions{Root: root, URL: fileURL(bare), URLPolicy: allowFile}); err != nil {
 		t.Fatalf("AddRepo: %v", err)
 	}
-	writeMCP(t, root, "bad", `{"format":1,"type":"remote","url":"https://x/mcp","os":["plan9"],"repos":["api"]}`)
+	writeMCP(t, root, "bad", `{"format":2,"type":"remote","url":"https://x/mcp","os":["plan9"]}`)
 
 	result, err := ops.AddAgent(r, ops.AgentAddOptions{
 		Root: root, Name: "claude", MCP: ops.MCPOptions{GOOS: "linux"}, URLPolicy: allowFile,
@@ -211,11 +210,10 @@ func TestMCPLoomTokenIsResolved(t *testing.T) {
 		t.Fatalf("AddRepo: %v", err)
 	}
 	writeMCP(t, root, "tool", `{
-  "format": 1,
+  "format": 2,
   "type": "local",
   "command": "${TRAMA_LOOM}/bin/tool",
-  "args": ["--root", "${TRAMA_LOOM}"],
-  "repos": ["api"]
+  "args": ["--root", "${TRAMA_LOOM}"]
 }`)
 	loomDir := filepath.Join(root, "loom")
 	var asked mcp.TrustRequest
@@ -278,11 +276,10 @@ func TestDoctorMCPVarCharsKeepsValueOut(t *testing.T) {
 	r := newRunnerWithHome(t, true)
 	root, _ := newAgentProject(t, r)
 	writeMCP(t, root, "remote", `{
-  "format": 1,
+  "format": 2,
   "type": "remote",
   "url": "https://example.com/mcp",
-  "headers": {"Authorization": "${TOKEN}"},
-  "repos": ["*"]
+  "headers": {"Authorization": "${TOKEN}"}
 }`)
 	if _, err := ops.AddAgent(r, ops.AgentAddOptions{Root: root, Name: "opencode", URLPolicy: allowFile}); err != nil {
 		t.Fatalf("AddAgent: %v", err)
@@ -323,7 +320,7 @@ func TestMCPDisableAndEnable(t *testing.T) {
 	if _, err := ops.AddRepo(r, ops.AddRepoOptions{Root: root, URL: fileURL(bare), URLPolicy: allowFile}); err != nil {
 		t.Fatalf("AddRepo: %v", err)
 	}
-	writeMCP(t, root, "remote", `{"format":1,"type":"remote","url":"https://example.com/mcp","repos":["api"]}`)
+	writeMCP(t, root, "remote", `{"format":2,"type":"remote","url":"https://example.com/mcp"}`)
 	if _, err := ops.AddAgent(r, ops.AgentAddOptions{
 		Root: root, Name: "claude", URLPolicy: allowFile,
 	}); err != nil {
@@ -359,11 +356,11 @@ func TestMCPDisableAndEnable(t *testing.T) {
 	}
 }
 
-func TestMCPListAndUnknownRepo(t *testing.T) {
+func TestMCPListShowsLayer(t *testing.T) {
 	t.Parallel()
 	r := newRunnerWithHome(t, true)
 	root := newProject(t, r, loomURL)
-	writeMCP(t, root, "db", `{"format":1,"type":"remote","url":"https://example.com/mcp","repos":["missing"]}`)
+	writeMCP(t, root, "db", `{"format":2,"type":"remote","url":"https://example.com/mcp"}`)
 
 	statuses, warnings, err := ops.ListMCP(root, allowFile)
 	if err != nil {
@@ -372,13 +369,10 @@ func TestMCPListAndUnknownRepo(t *testing.T) {
 	if len(statuses) != 1 || statuses[0].Name != "db" || !statuses[0].Trusted {
 		t.Fatalf("statuses = %+v", statuses)
 	}
-	found := false
-	for _, warning := range warnings {
-		if warning.Code == ops.WMCPUnknownRepo && warning.Params["repo"] == "missing" {
-			found = true
-		}
+	if statuses[0].Layer != "main" {
+		t.Errorf("layer = %q, want main", statuses[0].Layer)
 	}
-	if !found {
+	if len(warnings) != 0 {
 		t.Errorf("warnings = %+v", warnings)
 	}
 }
@@ -388,7 +382,7 @@ func TestMCPSecretSuspectBlocksPush(t *testing.T) {
 	r := newRunnerWithHome(t, true)
 	bare := newEmptyBare(t, r)
 	root := newLoomProject(t, r, bare)
-	writeMCP(t, root, "db", `{"format":1,"type":"local","command":"npx","env":{"DB_HOST":"literal"}}`)
+	writeMCP(t, root, "db", `{"format":2,"type":"local","command":"npx","env":{"DB_HOST":"literal"}}`)
 
 	_, err := pushLoom(t, r, root, ops.LoomPushOptions{})
 	if !failure.Is(err, failure.CodeLoomSecretSuspect) {
@@ -404,7 +398,7 @@ func TestMCPDoctorFindings(t *testing.T) {
 	if _, err := ops.AddRepo(r, ops.AddRepoOptions{Root: root, URL: fileURL(bare), URLPolicy: allowFile}); err != nil {
 		t.Fatalf("AddRepo: %v", err)
 	}
-	writeMCP(t, root, "db", `{"format":1,"type":"local","command":"definitely-missing","env":{"DB_HOST":"${DB_HOST}"},"repos":["api"]}`)
+	writeMCP(t, root, "db", `{"format":2,"type":"local","command":"definitely-missing","env":{"DB_HOST":"${DB_HOST}"}}`)
 	if _, err := ops.AddAgent(r, ops.AgentAddOptions{
 		Root: root, Name: "claude", URLPolicy: allowFile,
 		MCP: ops.MCPOptions{GOOS: "linux", Confirm: func(mcp.TrustRequest) (bool, error) { return true, nil }},
@@ -496,37 +490,12 @@ func TestMCPImportConvertsValues(t *testing.T) {
 	}
 }
 
-func TestRepoRemoveWarnsAboutMCP(t *testing.T) {
-	skipShort(t)
-	t.Parallel()
-	r := newRunnerWithHome(t, true)
-	root := newProject(t, r, loomURL)
-	bare := newBare(t, r, "api")
-	if _, err := ops.AddRepo(r, ops.AddRepoOptions{Root: root, URL: fileURL(bare), URLPolicy: allowFile}); err != nil {
-		t.Fatalf("AddRepo: %v", err)
-	}
-	writeMCP(t, root, "db", `{"format":1,"type":"remote","url":"https://example.com/mcp","repos":["api"]}`)
-	result, err := ops.RemoveRepo(r, ops.RepoOptions{Root: root, Name: "api", URLPolicy: allowFile})
-	if err != nil {
-		t.Fatalf("RemoveRepo: %v", err)
-	}
-	found := false
-	for _, warning := range result.Warnings {
-		if warning.Code == ops.WMCPRepoReferenced && warning.Params["repo"] == "api" {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("warnings = %+v", result.Warnings)
-	}
-}
-
 func TestMCPSecretSuspectOAuthBlocksPush(t *testing.T) {
 	t.Parallel()
 	r := newRunnerWithHome(t, true)
 	bare := newEmptyBare(t, r)
 	root := newLoomProject(t, r, bare)
-	writeMCP(t, root, "db", `{"format":1,"type":"local","command":"npx","opencode":{"oauth":{"clientSecret":"literal"}}}`)
+	writeMCP(t, root, "db", `{"format":2,"type":"local","command":"npx","opencode":{"oauth":{"clientSecret":"literal"}}}`)
 
 	_, err := pushLoom(t, r, root, ops.LoomPushOptions{})
 	if !failure.Is(err, failure.CodeLoomSecretSuspect) {
@@ -542,7 +511,7 @@ func TestMCPInvalidOverrideIsSkipped(t *testing.T) {
 	if _, err := ops.AddRepo(r, ops.AddRepoOptions{Root: root, URL: fileURL(bare), URLPolicy: allowFile}); err != nil {
 		t.Fatalf("AddRepo: %v", err)
 	}
-	writeMCP(t, root, "db", `{"format":1,"type":"local","command":"npx","repos":["api"],"claude":{"command":"other"}}`)
+	writeMCP(t, root, "db", `{"format":2,"type":"local","command":"npx","claude":{"command":"other"}}`)
 	result, err := ops.AddAgent(r, ops.AgentAddOptions{Root: root, Name: "claude", URLPolicy: allowFile})
 	if err != nil {
 		t.Fatalf("AddAgent: %v", err)
@@ -571,8 +540,8 @@ func TestMCPJoinSecondMemberTrustsOnItsOwn(t *testing.T) {
 	if _, err := ops.AddRepo(r, ops.AddRepoOptions{Root: first, URL: fileURL(apiBare), URLPolicy: allowFile}); err != nil {
 		t.Fatalf("AddRepo: %v", err)
 	}
-	writeMCP(t, first, "db", `{"format":1,"type":"local","command":"npx","repos":["api"]}`)
-	writeMCP(t, first, "remote", `{"format":1,"type":"remote","url":"https://example.com/mcp","repos":["api"]}`)
+	writeMCP(t, first, "db", `{"format":2,"type":"local","command":"npx"}`)
+	writeMCP(t, first, "remote", `{"format":2,"type":"remote","url":"https://example.com/mcp"}`)
 	if _, err := ops.AddAgent(r, ops.AgentAddOptions{
 		Root: first, Name: "claude", URLPolicy: allowFile,
 		MCP: ops.MCPOptions{GOOS: "linux", Confirm: func(mcp.TrustRequest) (bool, error) { return true, nil }},
@@ -663,4 +632,47 @@ func contains(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestMCPLegacyReposAcrossUpgrade(t *testing.T) {
+	t.Parallel()
+	r := newRunnerWithHome(t, true)
+	root := newProject(t, r, loomURL)
+	writeMCP(t, root, "wild", `{"format":1,"type":"remote","url":"https://wild.example.com/mcp","repos":["*"]}`)
+	writeMCP(t, root, "scoped", `{"format":1,"type":"remote","url":"https://scoped.example.com/mcp","repos":["api"]}`)
+
+	statuses, warnings, err := ops.ListMCP(root, allowFile)
+	if err != nil {
+		t.Fatalf("ListMCP: %v", err)
+	}
+	if len(statuses) != 1 || statuses[0].Name != "wild" {
+		t.Fatalf("statuses = %+v, want only the wildcard server", statuses)
+	}
+	found := false
+	for _, warning := range warnings {
+		if warning.Code == ops.WMCPInvalid {
+			t.Errorf("a legacy repos [\"*\"] file was reported invalid: %+v", warning)
+		}
+		if warning.Code == ops.WMCPMigrationPending && warning.Params["name"] == "scoped" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("warnings = %+v, want W_MCP_MIGRATION_PENDING for scoped", warnings)
+	}
+
+	bare := newBare(t, r, "api")
+	if _, err := ops.AddRepo(r, ops.AddRepoOptions{Root: root, URL: fileURL(bare), URLPolicy: allowFile}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ops.AddAgent(r, ops.AgentAddOptions{Root: root, Name: "claude", URLPolicy: allowFile}); err != nil {
+		t.Fatalf("AddAgent: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, "repos", "api", ".mcp.json"))
+	if err != nil {
+		t.Fatalf("the legacy wildcard server was not materialized: %v", err)
+	}
+	if !strings.Contains(string(data), "wild") || strings.Contains(string(data), "scoped") {
+		t.Errorf(".mcp.json = %s, want only wild", data)
+	}
 }

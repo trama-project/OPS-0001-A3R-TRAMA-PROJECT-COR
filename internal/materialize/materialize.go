@@ -19,7 +19,9 @@ import (
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/guard"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/knowledge"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/linkfs"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/loompath"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/mcp"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/store"
 )
@@ -110,6 +112,12 @@ func New(root, loom string, r gitx.Runner) *Manager {
 // Plan builds the entries for one driver, mode and destination. dest is a
 // project-relative slash path ("repos/api") or "." for the project root.
 func (m *Manager) Plan(d driver.Driver, mode, dest string, k format.Knowledge) ([]Entry, []Warning, error) {
+	return m.PlanLayers(d, mode, dest, knowledge.Main(k))
+}
+
+// PlanLayers is Plan for an ordered stack of knowledge layers. The base layer
+// is applied first and an added layer wins every name clash.
+func (m *Manager) PlanLayers(d driver.Driver, mode, dest string, set knowledge.Set) ([]Entry, []Warning, error) {
 	if mode != "repo" && mode != "project" {
 		return nil, nil, fmt.Errorf("unknown agent mode %q", mode)
 	}
@@ -121,7 +129,7 @@ func (m *Manager) Plan(d driver.Driver, mode, dest string, k format.Knowledge) (
 
 	var entries []Entry
 	if target := d.Targets[mode][driver.Instructions]; target != "" {
-		content, err := driver.RenderInstructions(d, mode, absDest, m.LoomDir, k)
+		content, err := driver.RenderInstructionsLayers(d, mode, absDest, m.LoomDir, set)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -137,7 +145,7 @@ func (m *Manager) Plan(d driver.Driver, mode, dest string, k format.Knowledge) (
 	}
 
 	if target := d.Targets[mode][driver.Skills]; target != "" {
-		ids, err := driver.SelectedSkills(k, m.LoomDir)
+		ids, err := driver.SelectedSkillList(set.Skills(), m.LoomDir)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -163,12 +171,12 @@ func (m *Manager) Plan(d driver.Driver, mode, dest string, k format.Knowledge) (
 		}
 	}
 
-	canonicalEntries, warnings, err := m.canonicalEntries(d, mode, dest)
+	canonicalEntries, warnings, err := m.canonicalEntries(d, mode, dest, set)
 	if err != nil {
 		return nil, warnings, err
 	}
 	entries = append(entries, canonicalEntries...)
-	adapterWarnings, err := m.addAdapterSettings(d, mode, dest, &entries)
+	adapterWarnings, err := m.addAdapterSettings(d, mode, dest, set, &entries)
 	if err != nil {
 		return nil, warnings, err
 	}
@@ -179,7 +187,12 @@ func (m *Manager) Plan(d driver.Driver, mode, dest string, k format.Knowledge) (
 // PlanWithMCP is Plan plus the canonical MCP servers that reach this
 // destination. It never runs an MCP command.
 func (m *Manager) PlanWithMCP(d driver.Driver, mode, dest string, k format.Knowledge, sel MCPSelection) ([]Entry, []Warning, error) {
-	entries, warnings, err := m.Plan(d, mode, dest, k)
+	return m.PlanWithMCPLayers(d, mode, dest, knowledge.Main(k), sel)
+}
+
+// PlanWithMCPLayers is PlanWithMCP for an ordered stack of knowledge layers.
+func (m *Manager) PlanWithMCPLayers(d driver.Driver, mode, dest string, set knowledge.Set, sel MCPSelection) ([]Entry, []Warning, error) {
+	entries, warnings, err := m.PlanLayers(d, mode, dest, set)
 	if err != nil {
 		return nil, warnings, err
 	}
@@ -314,12 +327,14 @@ func materializationNeeded(entries []format.Materialized, target string) bool {
 	return false
 }
 
-// canonicalEntries translates commands and subagents for one driver. Invalid
-// canonical files are skipped with W_CANONICAL_INVALID.
-func (m *Manager) canonicalEntries(d driver.Driver, mode, dest string) ([]Entry, []Warning, error) {
+// canonicalEntries translates commands and subagents for one driver. Layers
+// are applied in order, so a file with the same name in an added layer replaces
+// the base one. Invalid canonical files are skipped with W_CANONICAL_INVALID.
+func (m *Manager) canonicalEntries(d driver.Driver, mode, dest string, set knowledge.Set) ([]Entry, []Warning, error) {
 	var entries []Entry
 	var warnings []Warning
 	overridden := map[string]bool{}
+	positions := map[string]int{}
 	for _, piece := range []struct {
 		name     driver.Piece
 		subagent bool
@@ -331,68 +346,76 @@ func (m *Manager) canonicalEntries(d driver.Driver, mode, dest string) ([]Entry,
 		if targetDir == "" {
 			continue
 		}
-		base := filepath.Join(m.LoomDir, "knowledge", "main", string(piece.name))
-		files, err := os.ReadDir(base)
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return nil, warnings, err
-		}
-		for _, file := range files {
-			if file.IsDir() || !strings.EqualFold(path.Ext(file.Name()), ".md") {
-				continue
-			}
-			if strings.EqualFold(file.Name(), "README.md") {
-				continue
-			}
-			if piece.name == driver.Commands {
-				overridden[strings.ToLower(file.Name())] = true
-				overridden[strings.ToLower(strings.TrimSuffix(file.Name(), path.Ext(file.Name())))] = true
-			}
-			name := strings.TrimSuffix(file.Name(), path.Ext(file.Name()))
-			rel := path.Join("knowledge/main", string(piece.name), file.Name())
-			data, err := os.ReadFile(filepath.Join(base, file.Name()))
+		for _, layer := range set.Layers {
+			base := loompath.File(m.LoomDir, layer.Name, string(piece.name))
+			files, err := os.ReadDir(base)
 			if err != nil {
+				if os.IsNotExist(err) {
+					continue
+				}
 				return nil, warnings, err
 			}
-			doc, err := canonical.Parse(data)
-			if err != nil {
-				warnings = append(warnings, Warning{Code: WCanonicalInvalid,
-					Params: map[string]string{"path": rel}})
-				continue
-			}
-			if doc.Name == "" {
-				doc.Name = name
-			}
-			if !format.SafeName(doc.Name) {
-				warnings = append(warnings, Warning{Code: WCanonicalInvalid,
-					Params: map[string]string{"path": rel}})
-				continue
-			}
+			for _, file := range files {
+				if file.IsDir() || !strings.EqualFold(path.Ext(file.Name()), ".md") {
+					continue
+				}
+				if strings.EqualFold(file.Name(), "README.md") {
+					continue
+				}
+				if piece.name == driver.Commands {
+					overridden[strings.ToLower(file.Name())] = true
+					overridden[strings.ToLower(strings.TrimSuffix(file.Name(), path.Ext(file.Name())))] = true
+				}
+				name := strings.TrimSuffix(file.Name(), path.Ext(file.Name()))
+				rel := loompath.RelFile(layer.Name, string(piece.name), file.Name())
+				data, err := os.ReadFile(filepath.Join(base, file.Name()))
+				if err != nil {
+					return nil, warnings, err
+				}
+				doc, err := canonical.Parse(data)
+				if err != nil {
+					warnings = append(warnings, Warning{Code: WCanonicalInvalid,
+						Params: map[string]string{"path": rel}})
+					continue
+				}
+				if doc.Name == "" {
+					doc.Name = name
+				}
+				if !format.SafeName(doc.Name) {
+					warnings = append(warnings, Warning{Code: WCanonicalInvalid,
+						Params: map[string]string{"path": rel}})
+					continue
+				}
 
-			content, err := doc.Render(d.Name, piece.subagent)
-			if err != nil {
-				return nil, warnings, err
-			}
-			override := filepath.Join(m.LoomDir, "knowledge", "main", "adapters", d.Role,
-				string(piece.name), file.Name())
-			if overrideData, err := os.ReadFile(override); err == nil {
-				content = overrideData
-			}
+				content, err := doc.Render(d.Name, piece.subagent)
+				if err != nil {
+					return nil, warnings, err
+				}
+				override := loompath.File(m.LoomDir, layer.Name, "adapters", d.Role,
+					string(piece.name), file.Name())
+				if overrideData, err := os.ReadFile(override); err == nil {
+					content = overrideData
+				}
 
-			entries = append(entries, Entry{
-				Target:   joinRel(dest, path.Join(targetDir, file.Name())),
-				Kind:     FileKind,
-				Strategy: linkfs.Copy,
-				Prefer:   []linkfs.Strategy{linkfs.Copy},
-				Agent:    d.Name,
-				Hash:     linkfs.HashBytes(content),
-				Content:  content,
-			})
+				entry := Entry{
+					Target:   joinRel(dest, path.Join(targetDir, file.Name())),
+					Kind:     FileKind,
+					Strategy: linkfs.Copy,
+					Prefer:   []linkfs.Strategy{linkfs.Copy},
+					Agent:    d.Name,
+					Hash:     linkfs.HashBytes(content),
+					Content:  content,
+				}
+				if position, ok := positions[entry.Target]; ok {
+					entries[position] = entry
+					continue
+				}
+				positions[entry.Target] = len(entries)
+				entries = append(entries, entry)
+			}
 		}
 	}
-	extra, extraWarnings, err := m.builtinEntries(d, mode, dest, overridden)
+	extra, extraWarnings, err := m.builtinEntries(d, mode, dest, overridden, set)
 	if err != nil {
 		return nil, warnings, err
 	}
@@ -403,7 +426,7 @@ func (m *Manager) canonicalEntries(d driver.Driver, mode, dest string) ([]Entry,
 
 // builtinEntries appends the embedded commands that are not overridden by a
 // loom file and not disabled by this member.
-func (m *Manager) builtinEntries(d driver.Driver, mode, dest string, overridden map[string]bool) ([]Entry, []Warning, error) {
+func (m *Manager) builtinEntries(d driver.Driver, mode, dest string, overridden map[string]bool, set knowledge.Set) ([]Entry, []Warning, error) {
 	targetDir := d.Targets[mode][driver.Commands]
 	if targetDir == "" {
 		return nil, nil, nil
@@ -421,10 +444,18 @@ func (m *Manager) builtinEntries(d driver.Driver, mode, dest string, overridden 
 		if err != nil {
 			return nil, nil, err
 		}
-		override := filepath.Join(m.LoomDir, "knowledge", "main", "adapters", d.Role,
-			string(driver.Commands), command.FileName)
-		if overrideData, err := os.ReadFile(override); err == nil {
-			content = overrideData
+		override := ""
+		for _, layer := range set.Layers {
+			candidate := loompath.File(m.LoomDir, layer.Name, "adapters", d.Role,
+				string(driver.Commands), command.FileName)
+			if _, err := os.Stat(candidate); err == nil {
+				override = candidate
+			}
+		}
+		if override != "" {
+			if overrideData, err := os.ReadFile(override); err == nil {
+				content = overrideData
+			}
 		}
 		entries = append(entries, Entry{
 			Target:   joinRel(dest, path.Join(targetDir, command.FileName)),

@@ -8,6 +8,7 @@ import (
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/loompath"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/materialize"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/store"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/urlnorm"
@@ -148,16 +149,21 @@ func validateRemoteFormats(r gitx.Runner, loom, ref string, policy urlnorm.Polic
 		return err
 	}
 
-	const knowledgeFile = "knowledge/main/knowledge.json"
-	data, err = gitShow(r, loom, ref, knowledgeFile)
-	if err != nil {
-		return err
+	for _, name := range knowledgeNames(manifest) {
+		file := loompath.RelFile(name, "knowledge.json")
+		data, err := gitShow(r, loom, ref, file)
+		if err != nil {
+			return err
+		}
+		var knowledge format.Knowledge
+		if err := store.DecodeFormatted(data, file, format.SupportedKnowledgeFormat, &knowledge); err != nil {
+			return err
+		}
+		if err := knowledge.Validate(); err != nil {
+			return err
+		}
 	}
-	var knowledge format.Knowledge
-	if err := store.DecodeFormatted(data, knowledgeFile, format.SupportedKnowledgeFormat, &knowledge); err != nil {
-		return err
-	}
-	return knowledge.Validate()
+	return nil
 }
 
 // gitShow reads one file from a commit without touching the working tree.

@@ -9,11 +9,12 @@ import (
 	"strings"
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/loompath"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/store"
 )
 
 // Path is the ledger file inside the loom.
-const Path = "knowledge/main/context/imported/ledger.json"
+var Path = loompath.RelFile(loompath.Main, "context", "imported", "ledger.json")
 
 // SupportedFormat is the only ledger format understood by 1.2.1.
 const SupportedFormat = 1

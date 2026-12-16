@@ -4,6 +4,60 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-16
+
+Knowledge layers: `main` is the base and every repository may add one layer.
+
+### Added
+
+- Knowledge layers: `repos[].knowledge` may name any layer under
+  `knowledge/<k>/`. `main` always applies and the layer is added for its
+  repositories: instructions (AGENTS.md and adapters of both), commands,
+  subagents and MCP are the union with the layer winning name clashes; skills
+  and `expose` are the union; adapter permissions are merged by key.
+- `knowledge :new "<k>"`, `knowledge :assign --to "<k>" "<repo>"` (with
+  `--to main` to remove), `knowledge :list` and `knowledge :remove "<k>"`
+  (files listed and confirmation required, only when no repository uses it).
+- `skill :enable`/`:disable --knowledge "<k>"` and `--knowledge` on `skill :add`.
+- `knowledge :import --into "<k>"` imports into a layer; the ledger stays in
+  `main` and records the full layer path.
+- Project-mode index `.trama/knowledge-index.md` (generated only when there is
+  more than one layer) with name, repositories, path and counts per layer; the
+  generated `CLAUDE.md`/`opencode.json` reference it after `main`.
+- `project :doctor` note `knowledge.shadowed` and warning
+  `W_KNOWLEDGE_SKILLS_ALL`; `E_KNOWLEDGE_UNKNOWN`, `E_KNOWLEDGE_EXISTS`,
+  `E_KNOWLEDGE_IN_USE`, `E_KNOWLEDGE_RESERVED` and `E_MIGRATION_MCP_REPOS`.
+- `docs/en|es/knowledge-layers.md`.
+
+### Changed
+
+- `loom.json` moves to `format: 2`; `repos[].knowledge` is validated against the
+  existing layers. `project :migrate` upgrades a 1.x manifest (only the format
+  number; `main` is filled when missing). An old binary reports
+  `E_FORMAT_NEWER`.
+- The canonical MCP files move to `format: 2` and drop `repos`: the folder is
+  the selection (`knowledge/main/mcp/` reaches every repo, a layer's folder only
+  its repositories). `project :migrate` removes a missing or `["*"]` filter and
+  stops with `E_MIGRATION_MCP_REPOS` for a concrete list, asking to create a
+  layer and move the file.
+- `mcp :list` shows the layer and the effective repositories; the obsolete
+  `W_MCP_UNKNOWN_REPO` and `W_MCP_REPO_REFERENCED` are gone.
+- A format-1 MCP file with `repos` missing or `["*"]` is still read (the field
+  is discarded) after upgrading without migrating; a concrete list is not
+  materialized and reports `W_MCP_MIGRATION_PENDING`.
+- A format-1 `loom.json` accepts only `knowledge: "main"`; creating, assigning
+  or importing layers before `project :migrate` fails with `E_MIGRATE_PENDING`
+  and asks to migrate.
+- `project :migrate` backs up every layer descriptor and every
+  `knowledge/<k>/mcp/*.json` it may rewrite; `knowledge :new` and `:remove`
+  re-materialize so the project index is current.
+
+### Docs
+
+- SPEC 0.6.0 (§3.2, §4.1, §4.2, §6.6, §7, §9, §17 and the note that
+  segregation is not access control); user docs for commands, JSON, errors and
+  the new layers guide; this section.
+
 ## [1.2.1] - 2026-12-02
 
 Organization move, import ledger, embedded normalization command and join/relocate fixes.

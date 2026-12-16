@@ -3,6 +3,7 @@ package ops
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,6 +15,7 @@ import (
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/guard"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/loompath"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/materialize"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/migrate"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/store"
@@ -83,7 +85,11 @@ func CreateBackup(r gitx.Runner, root string, now time.Time) (Backup, error) {
 			}
 			return err
 		}
-		if err := store.WriteRaw(filepath.Join(dir, filepath.FromSlash(backup)), data); err != nil {
+		dest := filepath.Join(dir, filepath.FromSlash(backup))
+		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+			return err
+		}
+		if err := store.WriteRaw(dest, data); err != nil {
 			return err
 		}
 		manifest.Files = append(manifest.Files, BackupFile{Source: source, Backup: backup})
@@ -96,10 +102,41 @@ func CreateBackup(r gitx.Runner, root string, now time.Time) (Backup, error) {
 	}{
 		{".trama/state.json", "state.json"},
 		{"loom/loom.json", "loom.json"},
-		{"loom/knowledge/main/knowledge.json", "knowledge.json"},
+		{"loom/" + loompath.RelFile(loompath.Main, "knowledge.json"), "knowledge.json"},
 	} {
 		if err := add(file.source, file.backup); err != nil {
 			return Backup{}, err
+		}
+	}
+
+	// Every layer descriptor and every canonical MCP file is versioned content
+	// that a migration may rewrite, so it belongs in the backup too.
+	loom := filepath.Join(root, "loom")
+	if layers, err := os.ReadDir(filepath.Join(loom, loompath.Root)); err == nil {
+		for _, layer := range layers {
+			if !layer.IsDir() {
+				continue
+			}
+			if layer.Name() != loompath.Main {
+				source := "loom/" + loompath.RelFile(layer.Name(), "knowledge.json")
+				if err := add(source, "knowledge-"+layer.Name()+".json"); err != nil {
+					return Backup{}, err
+				}
+			}
+			mcpDir := loompath.File(loom, layer.Name(), "mcp")
+			entries, err := os.ReadDir(mcpDir)
+			if err != nil {
+				continue
+			}
+			for _, entry := range entries {
+				if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".json") {
+					continue
+				}
+				source := "loom/" + loompath.RelFile(layer.Name(), "mcp", entry.Name())
+				if err := add(source, "mcp/"+layer.Name()+"/"+entry.Name()); err != nil {
+					return Backup{}, err
+				}
+			}
 		}
 	}
 
@@ -317,6 +354,7 @@ func MigrateProject(r gitx.Runner, opts MigrateOptions) (MigrateResult, error) {
 		}
 		out, changed, err := migrate.Default().Run(file.Kind, raw)
 		if err != nil {
+			enrichMCPReposError(err, file.Path)
 			return result, err
 		}
 		if !changed {
@@ -410,6 +448,21 @@ func MigrateProject(r gitx.Runner, opts MigrateOptions) (MigrateResult, error) {
 	result.Entries = linked.Entries
 	result.Warnings = linked.Warnings
 	return result, nil
+}
+
+// enrichMCPReposError adds the server name (the file name) to the migration
+// error, which receives only bytes.
+func enrichMCPReposError(err error, path string) {
+	var ferr *failure.Error
+	if !errors.As(err, &ferr) || ferr.Code != failure.CodeMigrationMCPRepos {
+		return
+	}
+	if ferr.Params == nil {
+		ferr.Params = map[string]string{}
+	}
+	if ferr.Params["name"] == "" {
+		ferr.Params["name"] = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	}
 }
 
 func validateMigrated(data []byte, supported int) error {

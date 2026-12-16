@@ -121,24 +121,40 @@ func TestCheck(t *testing.T) {
 }
 
 func TestDefaultRegistry(t *testing.T) {
-	status, err := migrate.Check(migrate.KindManifest, 1)
+	status, err := migrate.Check(migrate.KindManifest, 2)
 	if err != nil || status != migrate.UpToDate {
-		t.Errorf("Check(loom, 1) = %v, %v; want UpToDate", status, err)
+		t.Errorf("Check(loom, 2) = %v, %v; want UpToDate", status, err)
 	}
 
-	_, err = migrate.Check(migrate.KindManifest, 2)
+	_, err = migrate.Check(migrate.KindManifest, 3)
 	requireFailure(t, err, failure.CodeFormatNewer, "error.format.newer")
 
-	in := []byte(`{"format":1}`)
+	in := []byte(`{"format":1,"name":"demo","repos":[{"name":"api","url":"https://github.com/x/api","branch":"main","knowledge":""}],"skills":{}}`)
 	out, changed, err := migrate.Run(migrate.KindManifest, in)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if changed || !bytes.Equal(out, in) {
-		t.Error("a current document changed with the empty registry")
+	if !changed {
+		t.Fatal("a format-1 manifest did not change")
+	}
+	var doc struct {
+		Format int `json:"format"`
+		Repos  []struct {
+			Knowledge string `json:"knowledge"`
+		} `json:"repos"`
+	}
+	if err := json.Unmarshal(out, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Format != 2 || doc.Repos[0].Knowledge != "main" {
+		t.Fatalf("migrated manifest = %+v, want format 2 and knowledge main", doc)
+	}
+	again, changed, err := migrate.Run(migrate.KindManifest, out)
+	if err != nil || changed || !bytes.Equal(again, out) {
+		t.Fatalf("second run: changed=%v err=%v", changed, err)
 	}
 
-	_, _, err = migrate.Run(migrate.KindManifest, []byte(`{"format":2}`))
+	_, _, err = migrate.Run(migrate.KindManifest, []byte(`{"format":3}`))
 	requireFailure(t, err, failure.CodeFormatNewer, "error.format.newer")
 }
 
@@ -349,7 +365,7 @@ func TestPendingNewerIsReportedWithoutError(t *testing.T) {
 	root, configPath := projectFixture(t)
 
 	path := filepath.Join(root, "loom", "loom.json")
-	if err := os.WriteFile(path, []byte(`{"format":2}`), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(`{"format":3}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -376,8 +392,12 @@ func TestEnsureNoPending(t *testing.T) {
 	defer restore()
 
 	root, _ := projectFixture(t)
+	manifestPath := filepath.Join(root, "loom", "loom.json")
+	if err := os.WriteFile(manifestPath, []byte(`{"format":2,"name":"demo","repos":[{"name":"api","url":"https://github.com/x/api","branch":"main","knowledge":"main"}],"skills":{}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := migrate.EnsureNoPending(root); err != nil {
-		t.Fatalf("the v1 project reports pending: %v", err)
+		t.Fatalf("a current project reports pending: %v", err)
 	}
 
 	r := migrate.NewRegistry()

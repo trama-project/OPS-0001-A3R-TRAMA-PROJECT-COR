@@ -3,11 +3,12 @@ package materialize
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"sort"
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/driver"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/knowledge"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/linkfs"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/loompath"
 )
 
 // WAdapterKeyIgnored reports a key of an adapter settings file that Trama does
@@ -21,29 +22,40 @@ const WAdapterInvalid = "W_ADAPTER_INVALID"
 // addAdapterSettings merges the optional permission settings of the loom
 // adapters into the generated agent files. Only the documented key is read;
 // every other key is ignored with a warning, so an adapter can never change the
-// command, the environment, the MCP servers or execute code.
-func (m *Manager) addAdapterSettings(d driver.Driver, mode, dest string, entries *[]Entry) ([]Warning, error) {
+// command, the environment, the MCP servers or execute code. Layers are applied
+// in order and an added layer wins each key.
+func (m *Manager) addAdapterSettings(d driver.Driver, mode, dest string, set knowledge.Set, entries *[]Entry) ([]Warning, error) {
 	switch d.Name {
 	case "claude":
-		return m.claudeSettings(dest, entries)
+		return m.claudeSettings(dest, entries, set)
 	case "opencode":
-		return m.openCodePermission(d, mode, dest, entries)
+		return m.openCodePermission(d, mode, dest, entries, set)
 	}
 	return nil, nil
 }
 
-func (m *Manager) claudeSettings(dest string, entries *[]Entry) ([]Warning, error) {
-	values, ok, err := readAdapterSettings(filepath.Join(m.LoomDir, "knowledge", "main", "adapters", "claude", "settings.json"))
-	if err != nil {
-		return []Warning{{Code: WAdapterInvalid, Params: map[string]string{
-			"agent": "claude", "path": "knowledge/main/adapters/claude/settings.json",
-		}}}, nil
+func (m *Manager) claudeSettings(dest string, entries *[]Entry, set knowledge.Set) ([]Warning, error) {
+	var warnings []Warning
+	var permissions json.RawMessage
+	for _, layer := range set.Layers {
+		path := loompath.File(m.LoomDir, layer.Name, "adapters", "claude", "settings.json")
+		values, ok, err := readAdapterSettings(path)
+		if err != nil {
+			warnings = append(warnings, Warning{Code: WAdapterInvalid, Params: map[string]string{
+				"agent": "claude", "path": loompath.RelFile(layer.Name, "adapters", "claude", "settings.json"),
+			}})
+			continue
+		}
+		if !ok {
+			continue
+		}
+		got, value, has := adapterKeys(values, "permissions", "claude")
+		warnings = append(warnings, got...)
+		if has {
+			permissions = mergeJSONObject(permissions, value)
+		}
 	}
-	if !ok {
-		return nil, nil
-	}
-	warnings, permissions, has := adapterKeys(values, "permissions", "claude")
-	if !has {
+	if permissions == nil {
 		return warnings, nil
 	}
 	content, err := json.MarshalIndent(map[string]json.RawMessage{"permissions": permissions}, "", "  ")
@@ -63,18 +75,28 @@ func (m *Manager) claudeSettings(dest string, entries *[]Entry) ([]Warning, erro
 	return warnings, nil
 }
 
-func (m *Manager) openCodePermission(d driver.Driver, mode, dest string, entries *[]Entry) ([]Warning, error) {
-	values, ok, err := readAdapterSettings(filepath.Join(m.LoomDir, "knowledge", "main", "adapters", "opencode", "opencode.json"))
-	if err != nil {
-		return []Warning{{Code: WAdapterInvalid, Params: map[string]string{
-			"agent": "opencode", "path": "knowledge/main/adapters/opencode/opencode.json",
-		}}}, nil
+func (m *Manager) openCodePermission(d driver.Driver, mode, dest string, entries *[]Entry, set knowledge.Set) ([]Warning, error) {
+	var warnings []Warning
+	var permission json.RawMessage
+	for _, layer := range set.Layers {
+		path := loompath.File(m.LoomDir, layer.Name, "adapters", "opencode", "opencode.json")
+		values, ok, err := readAdapterSettings(path)
+		if err != nil {
+			warnings = append(warnings, Warning{Code: WAdapterInvalid, Params: map[string]string{
+				"agent": "opencode", "path": loompath.RelFile(layer.Name, "adapters", "opencode", "opencode.json"),
+			}})
+			continue
+		}
+		if !ok {
+			continue
+		}
+		got, value, has := adapterKeys(values, "permission", "opencode")
+		warnings = append(warnings, got...)
+		if has {
+			permission = mergeJSONObject(permission, value)
+		}
 	}
-	if !ok {
-		return nil, nil
-	}
-	warnings, permission, has := adapterKeys(values, "permission", "opencode")
-	if !has {
+	if permission == nil {
 		return warnings, nil
 	}
 	target := joinRel(dest, d.Targets[mode][driver.Instructions])
@@ -91,6 +113,27 @@ func (m *Manager) openCodePermission(d driver.Driver, mode, dest string, entries
 		return warnings, nil
 	}
 	return warnings, nil
+}
+
+// mergeJSONObject merges two JSON objects by key; the second one wins. When
+// either value is not an object, the second one replaces the first.
+func mergeJSONObject(base, next json.RawMessage) json.RawMessage {
+	if len(base) == 0 {
+		return next
+	}
+	var current map[string]json.RawMessage
+	var update map[string]json.RawMessage
+	if json.Unmarshal(base, &current) != nil || json.Unmarshal(next, &update) != nil {
+		return next
+	}
+	for key, value := range update {
+		current[key] = value
+	}
+	merged, err := json.Marshal(current)
+	if err != nil {
+		return next
+	}
+	return merged
 }
 
 // readAdapterSettings reads an optional adapter JSON file. A missing file or a

@@ -47,8 +47,12 @@ Common fixes:
 - `E_GUARD_PATH` — see the command help and the message parameters.
 - `E_IMPORT_EXISTS` — see the command help and the message parameters.
 - `E_IMPORT_SOURCE` — see the command help and the message parameters.
-- `E_IMPORT_UNKNOWN` — `knowledge :settle` names a path that is not in the import ledger (`{path}`).
-- `E_LOOM_BEHIND` — see the command help and the message parameters.
+- `E_IMPORT_UNKNOWN` - `knowledge :settle` names a path that is not in the import ledger (`{path}`).
+- `E_KNOWLEDGE_EXISTS` - `knowledge :new` names an existing layer.
+- `E_KNOWLEDGE_IN_USE` - `knowledge :remove` names a layer still assigned to repositories (`{repos}`).
+- `E_KNOWLEDGE_RESERVED` - `knowledge :new` or `:remove` names the reserved base `main`.
+- `E_KNOWLEDGE_UNKNOWN` - a repository names a layer that has no `knowledge/<k>/knowledge.json`.
+- `E_LOOM_BEHIND` - see the command help and the message parameters.
 - `E_LOOM_DIRTY` — see the command help and the message parameters.
 - `E_LOOM_DIVERGED` — see the command help and the message parameters.
 - `E_LOOM_NO_REMOTE` — see the command help and the message parameters.
@@ -102,10 +106,11 @@ Common fixes:
 - `W_TARGET_TRACKED` — see the command help and the message parameters.
 
 - `E_MCP_UNKNOWN` - `mcp :enable` or `mcp :disable` names a server that does not exist.
+- `E_MIGRATION_MCP_REPOS` - a format-1 MCP definition limits itself to concrete repositories (`{name}`, `{repos}`); create a knowledge layer, move the file to `knowledge/<layer>/mcp/` and repeat `project :migrate`.
+- `W_KNOWLEDGE_SKILLS_ALL` - (doctor) `main` selects every skill with `"*"`, so added layers cannot segregate skills.
 - `W_MCP_EXE_MISSING` - (doctor) the local server command is not in `PATH`.
 - `W_MCP_INVALID` - a canonical MCP definition was skipped; see `name` and `reason`.
-- `W_MCP_REPO_REFERENCED` - `repo :remove` removed a repository an MCP definition still names.
-- `W_MCP_UNKNOWN_REPO` - an MCP definition names a repository that is not in the manifest.
+- `W_MCP_MIGRATION_PENDING` - a format-1 MCP definition with a concrete `repos` list was not materialized; create a layer, move the file and run `project :migrate` (`name`).
 - `W_MCP_UNTRUSTED` - a local server was not materialized until the member trusts it.
 - `W_MCP_VAR_MISSING` - (doctor) a referenced variable is not defined; the value is never read.
 - `W_MCP_VAR_CHARS` - (doctor) a referenced variable contains `$`, braces or `%`, which OpenCode may not expand; the value is examined in memory and never printed, stored or logged.

@@ -11,12 +11,12 @@ cada agente.
 
 ## Archivo canónico
 
-Un archivo por servidor: `loom/knowledge/main/mcp/<nombre>.json`. `<nombre>` es
+Un archivo por servidor: `loom/knowledge/<k>/mcp/<nombre>.json`. `<nombre>` es
 un segmento seguro y también el nombre del servidor.
 
 ```json
 {
-  "format": 1,
+  "format": 2,
   "type": "local",
   "command": "npx",
   "args": ["-y", "@hovecapital/read-only-postgres-mcp-server"],
@@ -24,7 +24,6 @@ un segmento seguro y también el nombre del servidor.
     "DB_HOST": "${JLM_DB_DB_HOST}",
     "DB_PASSWORD": "${JLM_DB_DB_PASSWORD}"
   },
-  "repos": ["*"],
   "claude": {},
   "opencode": {}
 }
@@ -35,8 +34,11 @@ opcionales.
 
 - `type`: `local` exige `command` y acepta `args` y `env`; `remote` exige una
   `url` `http`/`https` y acepta `headers`. `file://` se rechaza.
-- `repos`: nombres del `loom.json`, o `["*"]` (por defecto). Un nombre que no
-  está en el manifest produce `W_MCP_UNKNOWN_REPO`.
+- La carpeta es la selección: un archivo en `knowledge/main/mcp/` llega a todos
+  los repositorios; uno en `knowledge/<k>/mcp/` solo a los asignados a esa capa.
+  El modo project recibe solo `main`. `project :migrate` quita el `repos` de
+  formato 1 cuando falta o es `["*"]`; una lista concreta se detiene con
+  `E_MIGRATION_MCP_REPOS`.
 - `os`: lista opcional de `windows` y/o `linux`; se omite para todos los
   sistemas. Un valor desconocido deja la definición inválida. El servidor no se
   materializa en otro sistema, `mcp :list` muestra la columna y el filtro no
@@ -58,7 +60,10 @@ opcionales.
 - **Solo referencias** en `env`, `headers` y credenciales de la URL: exactamente
   `${NOMBRE}`, con `NOMBRE` en `[A-Z_][A-Z0-9_]*`. Un valor literal, un default
   como `${NOMBRE:-x}`, campos desconocidos o un `format` más nuevo hacen la
-  definición inválida; se omite con `W_MCP_INVALID` y nunca falla el comando.
+  definición inválida; se omite con `W_MCP_INVALID` y nunca falla el comando. Un
+  archivo de formato 1 con `repos` ausente o `["*"]` se acepta (se descarta el
+  campo); una lista concreta se omite con `W_MCP_MIGRATION_PENDING` hasta que
+  crees una capa, muevas el archivo y ejecutes `project :migrate`.
 
 ## Traducción
 
@@ -90,10 +95,10 @@ ajeno, y una edición local se conserva con `W_LOCAL_EDIT`.
 
 ## Selección y confianza
 
-Un servidor llega a un repo cuando `repos` lo contiene o tiene `"*"`, el agente
-está activo, el miembro no lo desactivó y, para un servidor local, el miembro
-confía en él. En modo proyecto se escribe en la raíz del proyecto todo servidor
-que llegue a al menos un repositorio.
+Un servidor llega a un repo cuando vive en `knowledge/main/mcp/` o en la capa de
+ese repositorio, el agente está activo, el miembro no lo desactivó y, para un
+servidor local, el miembro confía en él. En modo proyecto se escriben en la raíz
+del proyecto solo los servidores de `main`.
 
 La primera vez que un servidor local se materializaría en una máquina, Trama
 muestra el comando, sus argumentos y los nombres de las variables referenciadas,

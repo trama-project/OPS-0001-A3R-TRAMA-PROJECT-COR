@@ -230,7 +230,6 @@ func RemoveRepo(r gitx.Runner, opts RepoOptions) (RemoveRepoResult, error) {
 
 	dir := filepath.Join(root, "repos", opts.Name)
 	result := RemoveRepoResult{Name: opts.Name, Path: dir}
-	result.Warnings = append(result.Warnings, repoMCPWarnings(root, opts.Name)...)
 
 	info, err := os.Stat(dir)
 	switch {
@@ -363,13 +362,17 @@ func loadManifest(root string, policy urlnorm.Policy) (format.Manifest, string, 
 	return manifest, loom, nil
 }
 
-// readLoom reads and validates the manifest of a loom checkout.
+// readLoom reads and validates the manifest of a loom checkout together with
+// every knowledge descriptor it references.
 func readLoom(loom string, policy urlnorm.Policy) (format.Manifest, error) {
 	var manifest format.Manifest
 	if err := store.ReadFormatted(filepath.Join(loom, "loom.json"), format.SupportedManifestFormat, &manifest); err != nil {
 		return format.Manifest{}, err
 	}
-	if err := manifest.ValidateWith(policy); err != nil {
+	if err := manifest.ValidateLoom(loom, policy); err != nil {
+		return format.Manifest{}, err
+	}
+	if err := validateKnowledgeFiles(loom, manifest); err != nil {
 		return format.Manifest{}, err
 	}
 	return manifest, nil

@@ -38,6 +38,7 @@ read. `--help --json` is `E_CLI_FLAG_CONFLICT`. `--version --json` returns
 | `repo :relocate` | `name`, `old_url`, `new_url`, `clone`, `changed` |
 | `agent :add` / `:remove` / `:list` | agent fields (`name`, `mode`, `repos`, `declared`, `active`) |
 | `skill :add` | `agents`, `entries` |
+| `skill :enable` / `:disable` | `skill`, `knowledge`, `enabled`, `changed`, `agents`, `entries` |
 | `skill :update` | `id`, `source`, `old_commit`, `new_commit`, `ref`, `changed`, `pinned`, `up_to_date`, `agents`, `entries` |
 | `skill :list` | array of `id`, `source`, `ref`, `selected`, `agents` |
 | `skill :remove` | `skill` |
@@ -45,9 +46,13 @@ read. `--help --json` is `E_CLI_FLAG_CONFLICT`. `--version --json` returns
 | `loom :pull` | `branch`, `updated`, `up_to_date`, `agents`, `entries`, `new_repos`, `removed_repos` |
 | `loom :relocate` | `url`, `from`, `repos[]`, `missing[]`, `changed`, `dry_run` |
 | `knowledge :import` | `source`, counts, `mcp[]`, `mcp_vars[]`, `cleanup`, `committed`, `dry_run`, `plan[]` |
+| `knowledge :new` | `name`, `path`, `agents`, `entries` (re-materialized) |
+| `knowledge :assign` | `repo`, `knowledge`, `agents`, `entries` |
+| `knowledge :list` | array of `name`, `path`, `repos[]`, `skills[]`, `commands`, `subagents`, `mcp` |
+| `knowledge :remove` | `knowledge`, `files[]`, `removed`, `cancelled`, `agents`, `entries` (with `--json` nothing is deleted) |
 | `knowledge :imports` | array of `path`, `kind`, `source`, `imported_at`, `status`, `file` |
 | `knowledge :settle` | `path`, `all`, `settled` |
-| `mcp :list` | array of `name`, `type`, `os[]`, `repos[]`, `target`, `references[]`, `trusted`, `disabled`, `agents[]` |
+| `mcp :list` | array of `name`, `layer`, `type`, `os[]`, `repos[]` (effective), `target`, `references[]`, `trusted`, `disabled`, `agents[]` |
 | `mcp :disable` / `:enable` | `name`, `disabled`, `enabled`, `agents`, `entries` |
 | `config :lang` | `lang`, `origin`, `saved` |
 

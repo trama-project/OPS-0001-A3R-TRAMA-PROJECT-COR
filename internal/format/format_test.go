@@ -2,6 +2,7 @@ package format
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -190,7 +191,7 @@ func TestManifestValidate(t *testing.T) {
 			m.Skills["helper"] = s
 		}, "", ""},
 		{"format missing", func(m *Manifest) { m.Format = 0 }, failure.CodeFormatInvalid, "error.format.invalid"},
-		{"format newer", func(m *Manifest) { m.Format = 2 }, failure.CodeFormatNewer, "error.format.newer"},
+		{"format newer", func(m *Manifest) { m.Format = 3 }, failure.CodeFormatNewer, "error.format.newer"},
 		{"empty name", func(m *Manifest) { m.Name = "" }, failure.CodeFormatInvalid, "error.format.invalid"},
 		{"repo name parent", func(m *Manifest) { m.Repos[0].Name = ".." }, failure.CodeFormatInvalid, "error.format.invalid"},
 		{"repo name absolute", func(m *Manifest) { m.Repos[0].Name = "/abs" }, failure.CodeFormatInvalid, "error.format.invalid"},
@@ -210,7 +211,8 @@ func TestManifestValidate(t *testing.T) {
 			m.Repos = append(m.Repos, Repo{Name: "other", URL: "git@github.com:x/api", Branch: "main", Knowledge: "main"})
 		}, failure.CodeFormatInvalid, "error.format.invalid"},
 		{"missing url", func(m *Manifest) { m.Repos[0].URL = "" }, failure.CodeURLInvalid, "error.url.invalid"},
-		{"invalid knowledge", func(m *Manifest) { m.Repos[0].Knowledge = "other" }, failure.CodeFormatInvalid, "error.format.invalid"},
+		{"invalid knowledge", func(m *Manifest) { m.Repos[0].Knowledge = "../other" }, failure.CodeFormatInvalid, "error.format.invalid"},
+		{"valid layer name", func(m *Manifest) { m.Format = SupportedManifestFormat; m.Repos[0].Knowledge = "backend" }, "", ""},
 		{"skill absolute path", func(m *Manifest) {
 			s := m.Skills["helper"]
 			s.Path = "/abs"
@@ -266,7 +268,7 @@ func TestManifestValidate(t *testing.T) {
 
 func TestFormatNewerParams(t *testing.T) {
 	m := validManifest()
-	m.Format = 2
+	m.Format = 3
 
 	err := m.Validate()
 	var ferr *failure.Error
@@ -276,11 +278,11 @@ func TestFormatNewerParams(t *testing.T) {
 	if ferr.Params["file"] != "loom.json" {
 		t.Errorf("file = %q, want loom.json", ferr.Params["file"])
 	}
-	if ferr.Params["found"] != "2" {
-		t.Errorf("found = %q, want 2", ferr.Params["found"])
+	if ferr.Params["found"] != "3" {
+		t.Errorf("found = %q, want 3", ferr.Params["found"])
 	}
-	if ferr.Params["supported"] != "1" {
-		t.Errorf("supported = %q, want 1", ferr.Params["supported"])
+	if ferr.Params["supported"] != "2" {
+		t.Errorf("supported = %q, want 2", ferr.Params["supported"])
 	}
 }
 
@@ -401,5 +403,58 @@ func TestStateValidate(t *testing.T) {
 			}
 			requireFailure(t, err, tc.code, tc.key)
 		})
+	}
+}
+
+func TestManifestValidateLoom(t *testing.T) {
+	loom := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(loom, "knowledge", "main"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.WriteJSON(filepath.Join(loom, "knowledge", "main", "knowledge.json"), validKnowledge()); err != nil {
+		t.Fatal(err)
+	}
+
+	manifest := validManifest()
+	manifest.Format = SupportedManifestFormat
+	if err := manifest.ValidateLoom(loom, urlnorm.Policy{}); err != nil {
+		t.Fatalf("ValidateLoom(main) = %v", err)
+	}
+
+	manifest.Repos[0].Knowledge = "backend"
+	err := manifest.ValidateLoom(loom, urlnorm.Policy{})
+	requireFailure(t, err, failure.CodeKnowledgeUnknown, "error.knowledge.unknown")
+
+	if err := os.MkdirAll(filepath.Join(loom, "knowledge", "backend"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.WriteJSON(filepath.Join(loom, "knowledge", "backend", "knowledge.json"), validKnowledge()); err != nil {
+		t.Fatal(err)
+	}
+	if err := manifest.ValidateLoom(loom, urlnorm.Policy{}); err != nil {
+		t.Fatalf("ValidateLoom(backend) = %v", err)
+	}
+}
+
+func TestManifestNewerForOlderBinary(t *testing.T) {
+	old := SupportedManifestFormat
+	SupportedManifestFormat = 1
+	defer func() { SupportedManifestFormat = old }()
+
+	manifest := validManifest()
+	manifest.Format = 2
+	err := manifest.Validate()
+	requireFailure(t, err, failure.CodeFormatNewer, "error.format.newer")
+}
+
+func TestManifestFormatOneRejectsLayer(t *testing.T) {
+	manifest := validManifest()
+	manifest.Format = 1
+	manifest.Repos[0].Knowledge = "backend"
+	requireFailure(t, manifest.Validate(), failure.CodeFormatInvalid, "error.format.invalid")
+
+	manifest.Format = 2
+	if err := manifest.Validate(); err != nil {
+		t.Fatalf("format 2 with a layer = %v", err)
 	}
 }

@@ -10,23 +10,21 @@ import (
 func goldenDefinitions() []Definition {
 	return []Definition{{
 		Name:    "db",
-		Format:  1,
+		Format:  2,
 		Type:    TypeLocal,
 		Command: "npx",
 		Args:    []string{"-y", "server"},
 		Env:     map[string]string{"DB_HOST": "${DB_HOST}"},
-		Repos:   []string{"*"},
 		OpenCode: map[string]json.RawMessage{
 			"enabled": json.RawMessage(`false`),
 			"oauth":   json.RawMessage(`{"clientId":"${OAUTH_CLIENT_ID}","clientSecret":"${OAUTH_CLIENT_SECRET}","scope":"read write"}`),
 		},
 	}, {
 		Name:    "remote",
-		Format:  1,
+		Format:  2,
 		Type:    TypeRemote,
 		URL:     "https://${USER}:${PASS}@example.com/mcp",
 		Headers: map[string]string{"Authorization": "${TOKEN}"},
-		Repos:   []string{"*"},
 	}}
 }
 

@@ -7,6 +7,7 @@ import (
 	"sort"
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/ledger"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/loompath"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/materialize"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/mcp"
 )
@@ -14,7 +15,7 @@ import (
 // planMCPFiles converts the MCP servers of the source root into canonical
 // files. Values are converted to references before anything is planned, so no
 // literal from env or headers is ever copied.
-func planMCPFiles(plan *ImportPlan, source, loom, importedRoot, sourceName string) {
+func planMCPFiles(plan *ImportPlan, source, loom, into, importedRoot, sourceName string) {
 	if _, err := os.Stat(filepath.Join(source, ".mcp.json")); err == nil {
 		plan.Cleanup = append(plan.Cleanup, ".mcp.json")
 	}
@@ -56,21 +57,21 @@ func planMCPFiles(plan *ImportPlan, source, loom, importedRoot, sourceName strin
 				Params: map[string]string{"name": bad.Name, "reason": bad.Reason}})
 		}
 		for _, server := range imported {
-			planImportedMCP(plan, server, item.file, loom, importedRoot, sourceName)
+			planImportedMCP(plan, server, item.file, loom, into, importedRoot, sourceName)
 		}
 	}
 	sort.Strings(plan.MCPs)
 	sort.Strings(plan.MCPVars)
 }
 
-func planImportedMCP(plan *ImportPlan, item mcp.Imported, sourceFile, loom, importedRoot, sourceName string) {
+func planImportedMCP(plan *ImportPlan, item mcp.Imported, sourceFile, loom, into, importedRoot, sourceName string) {
 	data, err := mcp.Marshal(item.Def)
 	if err != nil {
 		plan.Warnings = append(plan.Warnings, materialize.Warning{Code: WMCPInvalid,
 			Params: map[string]string{"name": item.Name, "reason": err.Error()}})
 		return
 	}
-	target := filepath.Join(loom, "knowledge", "main", "mcp", item.Name+".json")
+	target := loompath.File(loom, into, "mcp", item.Name+".json")
 	action := ImportCopy
 	if existing, err := os.ReadFile(target); err == nil {
 		action = ImportConflict

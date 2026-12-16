@@ -16,6 +16,7 @@ import (
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/linkfs"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/loompath"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/materialize"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/store"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/urlnorm"
@@ -28,6 +29,7 @@ type SkillAddOptions struct {
 	From        string
 	Path        string
 	Ref         string
+	Knowledge   string
 	Interactive bool
 	URLPolicy   urlnorm.Policy
 }
@@ -208,7 +210,14 @@ func AddSkill(r gitx.Runner, opts SkillAddOptions) (SkillAddResult, error) {
 	if err := manifest.ValidateWith(opts.URLPolicy); err != nil {
 		return SkillAddResult{}, err
 	}
-	knowledge, err := loadKnowledge(root)
+	version := opts.Knowledge
+	if version == "" {
+		version = loompath.Main
+	}
+	if err := checkKnowledgeExists(loom, version); err != nil {
+		return SkillAddResult{}, knowledgeUnknown(version, "")
+	}
+	knowledge, err := readKnowledge(loom, version)
 	if err != nil {
 		return SkillAddResult{}, err
 	}
@@ -221,7 +230,7 @@ func AddSkill(r gitx.Runner, opts SkillAddOptions) (SkillAddResult, error) {
 	if err := store.WriteJSON(filepath.Join(loom, "loom.json"), manifest); err != nil {
 		return SkillAddResult{}, err
 	}
-	if err := store.WriteJSON(filepath.Join(loom, "knowledge", "main", "knowledge.json"), knowledge); err != nil {
+	if err := store.WriteJSON(loompath.File(loom, version, "knowledge.json"), knowledge); err != nil {
 		return SkillAddResult{}, err
 	}
 
@@ -527,24 +536,40 @@ func RemoveSkill(r gitx.Runner, root, id string, policy urlnorm.Policy) (SkillRe
 	}
 
 	delete(manifest.Skills, id)
-	knowledge, err := loadKnowledge(root)
-	if err != nil {
-		return SkillRemoveResult{ID: id, Warnings: warnings}, err
-	}
-	if !selectsAll(knowledge.Skills) {
-		kept := knowledge.Skills[:0]
-		for _, selected := range knowledge.Skills {
-			if selected != id {
-				kept = append(kept, selected)
-			}
-		}
-		knowledge.Skills = kept
-	}
 	if err := store.WriteJSON(filepath.Join(loom, "loom.json"), manifest); err != nil {
 		return SkillRemoveResult{ID: id, Warnings: warnings}, err
 	}
-	if err := store.WriteJSON(filepath.Join(loom, "knowledge", "main", "knowledge.json"), knowledge); err != nil {
+	names, err := knowledgeListDir(loom)
+	if err != nil {
 		return SkillRemoveResult{ID: id, Warnings: warnings}, err
+	}
+	for _, name := range names {
+		knowledge, err := readKnowledge(loom, name)
+		if err != nil {
+			return SkillRemoveResult{ID: id, Warnings: warnings}, err
+		}
+		if selectsAll(knowledge.Skills) {
+			continue
+		}
+		kept := knowledge.Skills[:0]
+		changed := false
+		for _, selected := range knowledge.Skills {
+			if selected == id {
+				changed = true
+				continue
+			}
+			kept = append(kept, selected)
+		}
+		if !changed {
+			continue
+		}
+		knowledge.Skills = kept
+		if err := knowledge.Validate(); err != nil {
+			return SkillRemoveResult{ID: id, Warnings: warnings}, err
+		}
+		if err := store.WriteJSON(loompath.File(loom, name, "knowledge.json"), knowledge); err != nil {
+			return SkillRemoveResult{ID: id, Warnings: warnings}, err
+		}
 	}
 	return SkillRemoveResult{ID: id, Warnings: warnings}, nil
 }
@@ -555,13 +580,28 @@ func ListSkills(root string, policy urlnorm.Policy) ([]SkillStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	manifest, _, err := loadManifest(root, policy)
+	manifest, loom, err := loadManifest(root, policy)
 	if err != nil {
 		return nil, err
 	}
-	knowledge, err := loadKnowledge(root)
+	names, err := knowledgeListDir(loom)
 	if err != nil {
 		return nil, err
+	}
+	selected := map[string]bool{}
+	all := false
+	for _, name := range names {
+		value, err := readKnowledge(loom, name)
+		if err != nil {
+			return nil, err
+		}
+		if selectsAll(value.Skills) {
+			all = true
+			continue
+		}
+		for _, id := range value.Skills {
+			selected[id] = true
+		}
 	}
 	st, err := loadState(root)
 	if err != nil {
@@ -586,7 +626,7 @@ func ListSkills(root string, policy urlnorm.Policy) ([]SkillStatus, error) {
 		} else {
 			status.Source = entry.Path
 		}
-		status.Selected = selectsAll(knowledge.Skills) || containsString(knowledge.Skills, id)
+		status.Selected = all || selected[id]
 		agents := map[string]bool{}
 		for _, materialized := range st.Materialized {
 			if strings.HasSuffix(materialized.Target, "/skills/"+id) {

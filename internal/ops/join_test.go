@@ -195,7 +195,7 @@ func TestJoinRepoUnreachable(t *testing.T) {
 func TestJoinLoomNewer(t *testing.T) {
 	t.Parallel()
 	r := newRunnerWithHome(t, true)
-	loom := newLoomRemote(t, r, "demo", nil, 2)
+	loom := newLoomRemote(t, r, "demo", nil, 3)
 	dir := t.TempDir()
 
 	_, err := ops.JoinProject(r, ops.JoinProjectOptions{
@@ -510,4 +510,20 @@ func TestJoinEmptyDirAccepted(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dest, "loom", "loom.json")); err != nil {
 		t.Errorf("loom.json missing: %v", err)
 	}
+}
+
+func TestJoinValidatesEveryKnowledge(t *testing.T) {
+	t.Parallel()
+	r := newRunnerWithHome(t, true)
+	api := newBare(t, r, "api")
+	loom := newLoomRemote(t, r, "demo", []format.Repo{
+		{Name: "api", URL: fileURL(api), Branch: "main", Knowledge: "backend"},
+	}, format.SupportedManifestFormat)
+
+	_, err := ops.JoinProject(r, ops.JoinProjectOptions{
+		URL:       fileURL(loom),
+		Dir:       t.TempDir(),
+		URLPolicy: allowFile,
+	})
+	requireFailure(t, err, failure.CodeKnowledgeUnknown, "error.knowledge.unknown")
 }

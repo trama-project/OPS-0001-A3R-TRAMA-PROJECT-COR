@@ -16,6 +16,7 @@ import (
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/guard"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/ledger"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/linkfs"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/loompath"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/materialize"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/mcp"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/store"
@@ -64,6 +65,7 @@ type ImportOptions struct {
 	Source      string
 	From        string // repo or path
 	As          string // knowledge, documents or tools
+	Into        string // knowledge layer for knowledge imports
 	Clean       string // ask, yes or no
 	DryRun      bool
 	Interactive bool
@@ -148,12 +150,34 @@ func PlanImport(r gitx.Runner, opts ImportOptions) (ImportPlan, error) {
 	if as == "" {
 		as = "knowledge"
 	}
+	into := opts.Into
+	if into == "" {
+		into = loompath.Main
+	}
+	if as != "knowledge" && into != loompath.Main {
+		return ImportPlan{}, failure.New(failure.CodeCLIFlagConflict, "error.cli.import_flag_conflict", nil)
+	}
 	if from != "repo" && from != "path" {
 		return ImportPlan{}, invalidValue("--from", from)
 	}
 	if as != "knowledge" && as != "documents" && as != "tools" {
 		return ImportPlan{}, invalidValue("--as", as)
 	}
+	if as == "knowledge" {
+		if into != loompath.Main {
+			manifest, _, err := loadManifest(root, opts.URLPolicy)
+			if err != nil {
+				return ImportPlan{}, err
+			}
+			if err := ensureLayerSupport(manifest); err != nil {
+				return ImportPlan{}, err
+			}
+		}
+		if err := checkKnowledgeExists(filepath.Join(root, "loom"), into); err != nil {
+			return ImportPlan{}, knowledgeUnknown(into, "")
+		}
+	}
+	opts.Into = into
 
 	switch from {
 	case "repo":
@@ -186,7 +210,7 @@ func planRepoImport(r gitx.Runner, root string, opts ImportOptions) (ImportPlan,
 	if info, err := os.Stat(repoDir); err != nil || !info.IsDir() {
 		return ImportPlan{}, failure.New(failure.CodeRepoMissing, "error.repo.missing", map[string]string{"name": name})
 	}
-	importedRoot := filepath.Join(loom, "knowledge", "main", "context", "imported", name)
+	importedRoot := loompath.File(loom, opts.Into, "context", "imported", name)
 	if _, err := os.Stat(importedRoot); err == nil {
 		return ImportPlan{}, importExists(importedRoot)
 	}
@@ -198,7 +222,7 @@ func planRepoImport(r gitx.Runner, root string, opts ImportOptions) (ImportPlan,
 	excluded := excludedMaterializations(st, name)
 
 	plan := ImportPlan{SourceName: name}
-	planMCPFiles(&plan, repoDir, loom, importedRoot, name)
+	planMCPFiles(&plan, repoDir, loom, opts.Into, importedRoot, name)
 	for _, candidate := range importRepoCandidates {
 		abs := filepath.Join(repoDir, filepath.FromSlash(candidate))
 		info, err := os.Lstat(abs)
@@ -374,8 +398,8 @@ func planPathImport(r gitx.Runner, root string, opts ImportOptions, as string) (
 		return plan, nil
 	}
 
-	importedRoot := filepath.Join(loom, "knowledge", "main", "context", "imported", sourceName)
-	planMCPFiles(&plan, source, loom, importedRoot, sourceName)
+	importedRoot := loompath.File(loom, opts.Into, "context", "imported", sourceName)
+	planMCPFiles(&plan, source, loom, opts.Into, importedRoot, sourceName)
 	if !isV0Knowledge(source) {
 		if _, err := os.Stat(importedRoot); err == nil {
 			return ImportPlan{}, importExists(importedRoot)
@@ -411,7 +435,7 @@ func planPathImport(r gitx.Runner, root string, opts ImportOptions, as string) (
 		if !ok || strings.HasPrefix(file.rel, "skills/") {
 			continue
 		}
-		target, action, warning := pathImportTarget(loom, sourceName, file.rel)
+		target, action, warning := pathImportTarget(loom, opts.Into, sourceName, file.rel)
 		if warning != nil {
 			plan.Warnings = append(plan.Warnings, *warning)
 		}
@@ -419,7 +443,7 @@ func planPathImport(r gitx.Runner, root string, opts ImportOptions, as string) (
 			continue
 		}
 		if action == ImportCopy {
-			resolved, resolvedAction := resolveImportTarget(loom, sourceName, file.source, file.rel, target, file.hash)
+			resolved, resolvedAction := resolveImportTarget(loom, opts.Into, sourceName, file.source, file.rel, target, file.hash)
 			target = resolved
 			action = resolvedAction
 		}
@@ -430,7 +454,7 @@ func planPathImport(r gitx.Runner, root string, opts ImportOptions, as string) (
 		plan.files = append(plan.files, importFile{source: file.source, target: target, rel: file.rel, hash: file.hash, data: file.data})
 		plan.Entries = append(plan.Entries, ImportEntry{Source: file.rel, Target: projectRel(target), Action: action})
 	}
-	if skills, err := planPathSkills(&plan, source, sourceName, loom); err != nil || skills {
+	if skills, err := planPathSkills(&plan, source, sourceName, loom, opts.Into); err != nil || skills {
 		if err != nil {
 			return ImportPlan{}, err
 		}
@@ -439,7 +463,7 @@ func planPathImport(r gitx.Runner, root string, opts ImportOptions, as string) (
 	return plan, nil
 }
 
-func planPathSkills(plan *ImportPlan, source, sourceName, loom string) (bool, error) {
+func planPathSkills(plan *ImportPlan, source, sourceName, loom, into string) (bool, error) {
 	dir := filepath.Join(source, "skills")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -462,7 +486,7 @@ func planPathSkills(plan *ImportPlan, source, sourceName, loom string) (bool, er
 		if err != nil || !format.SafeName(name) {
 			plan.Warnings = append(plan.Warnings, importWarning(WImportSkillInvalid, "skills/"+entry.Name()))
 			for _, file := range files {
-				target := filepath.Join(loom, "knowledge", "main", "context", "imported", plan.SourceName, "skills", entry.Name(), filepath.FromSlash(file.rel))
+				target := loompath.File(loom, into, "context", "imported", plan.SourceName, "skills", entry.Name(), filepath.FromSlash(file.rel))
 				plan.files = append(plan.files, importFile{source: file.source, target: target, rel: path.Join("skills", entry.Name(), file.rel), hash: file.hash})
 				plan.Entries = append(plan.Entries, ImportEntry{Source: path.Join("skills", entry.Name(), file.rel), Target: projectRel(target), Action: ImportConflict})
 			}
@@ -483,11 +507,11 @@ func planPathSkills(plan *ImportPlan, source, sourceName, loom string) (bool, er
 	return true, nil
 }
 
-// pathImportTarget maps one v0.0.0 relative path.
-func pathImportTarget(loom, sourceName, rel string) (target, action string, warning *materialize.Warning) {
+// pathImportTarget maps one v0.0.0 relative path into a knowledge layer.
+func pathImportTarget(loom, into, sourceName, rel string) (target, action string, warning *materialize.Warning) {
 	clean := path.Clean(rel)
 	if clean == "AGENTS.md" {
-		return filepath.Join(loom, "knowledge", "main", "AGENTS.md"), ImportCopy, nil
+		return loompath.File(loom, into, "AGENTS.md"), ImportCopy, nil
 	}
 	legacy := map[string]bool{
 		"adapters/opencode/opencode.json": true,
@@ -495,18 +519,18 @@ func pathImportTarget(loom, sourceName, rel string) (target, action string, warn
 	}
 	if legacy[clean] {
 		w := importWarning(WImportLegacyAdapter, clean)
-		return filepath.Join(loom, "knowledge", "main", "context", "imported", sourceName, filepath.FromSlash(clean)), ImportConflict, &w
+		return loompath.File(loom, into, "context", "imported", sourceName, filepath.FromSlash(clean)), ImportConflict, &w
 	}
 	for _, prefix := range []string{"context/", "commands/", "agents/", "templates/", "adapters/claude/", "adapters/opencode/"} {
 		if strings.HasPrefix(clean, prefix) {
-			return filepath.Join(loom, "knowledge", "main", filepath.FromSlash(clean)), ImportCopy, nil
+			return loompath.File(loom, into, filepath.FromSlash(clean)), ImportCopy, nil
 		}
 	}
-	return filepath.Join(loom, "knowledge", "main", "context", "imported", sourceName, filepath.FromSlash(clean)), ImportCopy, nil
+	return loompath.File(loom, into, "context", "imported", sourceName, filepath.FromSlash(clean)), ImportCopy, nil
 }
 
 // resolveImportTarget applies never-overwrite and the template AGENTS rule.
-func resolveImportTarget(loom, sourceName, source, rel, target, hash string) (string, string) {
+func resolveImportTarget(loom, into, sourceName, source, rel, target, hash string) (string, string) {
 	data, err := os.ReadFile(target)
 	if err != nil {
 		return target, ImportCopy
@@ -517,7 +541,7 @@ func resolveImportTarget(loom, sourceName, source, rel, target, hash string) (st
 	if filepath.Base(target) == "AGENTS.md" && string(data) == agentsBase {
 		return target, ImportCopy
 	}
-	conflict := filepath.Join(loom, "knowledge", "main", "context", "imported", sourceName, filepath.FromSlash(rel))
+	conflict := loompath.File(loom, into, "context", "imported", sourceName, filepath.FromSlash(rel))
 	return conflict, ImportConflict
 }
 
@@ -777,12 +801,16 @@ func (l *importLedger) kind(target string) string {
 		return ledger.KindImported
 	}
 	rel = filepath.ToSlash(rel)
+	parts := strings.Split(rel, "/")
+	knowledgeArea := func(area string) bool {
+		return len(parts) >= 4 && parts[0] == loompath.Root && format.SafeName(parts[1]) && parts[2] == area
+	}
 	switch {
-	case strings.HasPrefix(rel, "knowledge/main/context/imported/"):
+	case knowledgeArea("context") && len(parts) >= 5 && parts[3] == "imported":
 		return ledger.KindImported
 	case strings.HasPrefix(rel, "skills/"):
 		return ledger.KindSkill
-	case strings.HasPrefix(rel, "knowledge/main/mcp/"):
+	case knowledgeArea("mcp"):
 		return ledger.KindMCP
 	case strings.HasPrefix(rel, "documents/"):
 		return ledger.KindDocuments
@@ -848,7 +876,12 @@ func ApplyImport(r gitx.Runner, opts ImportOptions) (ImportResult, error) {
 	if err != nil {
 		return result, err
 	}
-	knowledge, err := loadKnowledge(root)
+	into := opts.Into
+	if into == "" {
+		into = loompath.Main
+	}
+	opts.Into = into
+	knowledge, err := readKnowledge(loom, into)
 	if err != nil {
 		return result, err
 	}
@@ -893,7 +926,7 @@ func ApplyImport(r gitx.Runner, opts ImportOptions) (ImportResult, error) {
 				result.Identical++
 				continue
 			}
-			imported := filepath.Join(loom, "knowledge", "main", "context", "imported", plan.SourceName, filepath.FromSlash(skill.rel))
+			imported := loompath.File(loom, opts.Into, "context", "imported", plan.SourceName, filepath.FromSlash(skill.rel))
 			for _, file := range skill.files {
 				data, err := os.ReadFile(file.source)
 				if err != nil {
@@ -936,7 +969,7 @@ func ApplyImport(r gitx.Runner, opts ImportOptions) (ImportResult, error) {
 	if err := store.WriteJSON(filepath.Join(loom, "loom.json"), manifest); err != nil {
 		return result, err
 	}
-	if err := store.WriteJSON(filepath.Join(loom, "knowledge", "main", "knowledge.json"), knowledge); err != nil {
+	if err := store.WriteJSON(loompath.File(loom, into, "knowledge.json"), knowledge); err != nil {
 		return result, err
 	}
 	if records.count() > 0 {

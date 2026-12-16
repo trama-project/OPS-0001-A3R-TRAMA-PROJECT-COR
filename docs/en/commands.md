@@ -51,16 +51,25 @@ Examples label the shell: **PowerShell** or **bash**.
 ## skill
 
 - `skill :add <origin>` — add a skill to the pool.
-  `--from git|path`, `--path <subfolder>`, `--ref <branch|tag|sha>`.
+  `--from git|path`, `--path <subfolder>`, `--ref <branch|tag|sha>`,
+  `--knowledge <k>` (main).
 - `skill :update <id>` - refresh a skill from its recorded origin; a pinned sha stays put, `--ref` moves it.
 - `skill :list` — pool, origin, selection and agents.
 - `skill :remove <id>` — remove a skill and its materializations.
+- `skill :enable <id>` / `skill :disable <id>` — add or remove a skill in one
+  knowledge selection. `--knowledge <k>` (main).
 
 ## knowledge
 
-- `knowledge :import <source>` — import existing agent knowledge.
+- `knowledge :new <k>` — create an empty layer under `loom/knowledge/<k>/`.
+- `knowledge :assign --to <k> <repo>` — assign a repository to a layer;
+  `--to main` removes the assignment.
+- `knowledge :list` — layers, repositories, skills, commands and MCP.
+- `knowledge :remove <k>` — list the files and remove an unused layer after
+  confirmation.
+- `knowledge :import <source>` — import existing agent knowledge into a layer.
   `--from repo|path`, `--as knowledge|documents|tools`, `--clean ask|yes|no`,
-  `--dry-run`.
+  `--into <k>` (main), `--dry-run`.
 - `knowledge :imports` — imported paths pending normalization; `--all` includes
   settled ones.
 - `knowledge :settle <path>` — mark one imported path settled; `--all` marks

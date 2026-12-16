@@ -502,3 +502,38 @@ func newRepoWithFiles(t *testing.T, r gitx.Runner, files map[string]string) stri
 	run(t, r, seed, "push", "-u", "origin", "main")
 	return bare
 }
+
+func TestImportIntoLayer(t *testing.T) {
+	r := newRunnerWithHome(t, true)
+	root, loom := newAgentProject(t, r)
+	addLayer(t, root, "backend", format.Knowledge{
+		Format: 1, Skills: []string{}, Agents: []string{"claude"},
+		Expose: format.Expose{Documents: []string{}, Tools: []string{}},
+	}, map[string]string{"AGENTS.md": "# backend\n"})
+	source := v0Source(t)
+
+	result := applyImport(t, r, root, ops.ImportOptions{Source: source, From: "path", Into: "backend", Clean: "no"})
+	if result.Copied == 0 {
+		t.Fatal("nothing was imported")
+	}
+	if _, err := os.Stat(filepath.Join(loom, "knowledge", "backend", "commands", "review.md")); err != nil {
+		t.Errorf("the layer did not receive the command: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(loom, "knowledge", "main", "commands", "review.md")); !os.IsNotExist(err) {
+		t.Error("main received a file imported into the layer")
+	}
+
+	entries, err := ops.ListImports(root, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, entry := range entries {
+		if entry.Path == "knowledge/backend/commands/review.md" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("the ledger does not record the layer path: %+v", entries)
+	}
+}

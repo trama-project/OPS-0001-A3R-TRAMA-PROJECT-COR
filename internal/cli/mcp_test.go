@@ -134,7 +134,7 @@ func TestMCPJSONListAndToggle(t *testing.T) {
 	env := envFrom(map[string]string{"APPDATA": cfg, "XDG_CONFIG_HOME": cfg, "HOME": cfg})
 	_, root, run := newCLIMCPProject(t, env)
 	writeCLIFile(t, filepath.Join(root, "loom"), "knowledge/main/mcp/remote.json",
-		`{"format":1,"type":"remote","url":"https://example.com/mcp","repos":["api"]}`)
+		`{"format":2,"type":"remote","url":"https://example.com/mcp"}`)
 
 	stdout, stderr, code := run("--json", "mcp", ":list")
 	if code != 0 || stderr != "" {
@@ -197,7 +197,7 @@ func TestMCPTrustPromptOnTerminal(t *testing.T) {
 	env := envFrom(map[string]string{"APPDATA": cfg, "XDG_CONFIG_HOME": cfg, "HOME": cfg})
 	_, root, run := newCLIMCPProject(t, env)
 	writeCLIFile(t, filepath.Join(root, "loom"), "knowledge/main/mcp/db.json",
-		`{"format":1,"type":"local","command":"npx","env":{"DB_HOST":"${DB_HOST}"},"repos":["api"]}`)
+		`{"format":2,"type":"local","command":"npx","env":{"DB_HOST":"${DB_HOST}"}}`)
 
 	stdout, stderr, code := run("agent", ":add", "claude")
 	if code != 0 {
@@ -231,7 +231,7 @@ func TestDoctorMCPVarCharsNeverLeaksValue(t *testing.T) {
 	secret := "p@$${x}%"
 	t.Setenv("TRAMA_TEST_MCP_SECRET", secret)
 	writeCLIFile(t, filepath.Join(root, "loom"), "knowledge/main/mcp/remote.json",
-		`{"format":1,"type":"remote","url":"https://example.com/mcp","headers":{"Authorization":"${TRAMA_TEST_MCP_SECRET}"},"repos":["api"]}`)
+		`{"format":2,"type":"remote","url":"https://example.com/mcp","headers":{"Authorization":"${TRAMA_TEST_MCP_SECRET}"}}`)
 	if stdout, stderr, code := run("agent", ":add", "opencode"); code != 0 {
 		t.Fatalf("agent :add = %q/%q/%d", stdout, stderr, code)
 	}

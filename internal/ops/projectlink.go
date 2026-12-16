@@ -10,6 +10,7 @@ import (
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/driver"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/knowledge"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/linkfs"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/materialize"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/urlnorm"
@@ -78,7 +79,7 @@ func LinkProject(r gitx.Runner, opts ProjectLinkOptions) (ProjectLinkResult, err
 	if err != nil {
 		return ProjectLinkResult{}, err
 	}
-	knowledge, err := loadKnowledge(root)
+	declared, err := loadKnowledge(root)
 	if err != nil {
 		return ProjectLinkResult{}, err
 	}
@@ -139,6 +140,32 @@ func LinkProject(r gitx.Runner, opts ProjectLinkOptions) (ProjectLinkResult, err
 		return ProjectLinkResult{}, err
 	}
 
+	projectAgent := ""
+	for _, plan := range plans {
+		if plan.mode == "project" {
+			projectAgent = plan.name
+			break
+		}
+	}
+	indexNeeded := false
+	if projectAgent != "" {
+		names, err := knowledgeListDir(filepath.Join(root, "loom"))
+		if err != nil {
+			return ProjectLinkResult{}, err
+		}
+		indexNeeded = len(names) > 1
+	}
+	var indexEntry *materialize.Entry
+	indexPath := ""
+	if indexNeeded {
+		entry, _, err := knowledgeIndexEntry(root, manifest, projectAgent)
+		if err != nil {
+			return ProjectLinkResult{}, err
+		}
+		indexEntry = &entry
+		indexPath = filepath.Join(root, filepath.FromSlash(KnowledgeIndexPath))
+	}
+
 	var newRepos []string
 	if opts.SkipMissing {
 		absent := missingRepos(root, required)
@@ -163,11 +190,22 @@ func LinkProject(r gitx.Runner, opts ProjectLinkOptions) (ProjectLinkResult, err
 		var entries []materialize.Entry
 		var plannedWarnings []materialize.Warning
 		if plans[i].mode == "project" {
-			entries, plannedWarnings, err = m.PlanWithMCP(plans[i].driver, "project", ".", knowledge,
+			set := knowledge.Main(declared)
+			if indexNeeded {
+				set.IndexPath = indexPath
+			}
+			entries, plannedWarnings, err = m.PlanWithMCPLayers(plans[i].driver, "project", ".", set,
 				mcpPlan.selection(plans[i].agent, "", opts.MCP))
+			if indexEntry != nil && plans[i].name == projectAgent {
+				entries = append(entries, *indexEntry)
+			}
 		} else {
 			for _, repo := range plans[i].repos {
-				planned, warnings, err := m.PlanWithMCP(plans[i].driver, "repo", "repos/"+repo, knowledge,
+				set, setErr := resolveKnowledge(root, repo, opts.URLPolicy)
+				if setErr != nil {
+					return ProjectLinkResult{}, setErr
+				}
+				planned, warnings, err := m.PlanWithMCPLayers(plans[i].driver, "repo", "repos/"+repo, set,
 					mcpPlan.selection(plans[i].agent, repo, opts.MCP))
 				if err != nil {
 					return ProjectLinkResult{}, err
@@ -342,14 +380,14 @@ func StatusProject(r gitx.Runner, root string, policy urlnorm.Policy) (ProjectSt
 	return status, nil
 }
 
-func planEntries(m *materialize.Manager, d driver.Driver, mode string, repos []string, knowledge format.Knowledge) ([]materialize.Entry, []materialize.Warning, error) {
+func planEntries(m *materialize.Manager, d driver.Driver, mode string, repos []string, set knowledge.Set) ([]materialize.Entry, []materialize.Warning, error) {
 	if mode == "project" {
-		return m.Plan(d, "project", ".", knowledge)
+		return m.PlanLayers(d, "project", ".", set)
 	}
 	var entries []materialize.Entry
 	var warnings []materialize.Warning
 	for _, name := range repos {
-		planned, plannedWarnings, err := m.Plan(d, "repo", "repos/"+name, knowledge)
+		planned, plannedWarnings, err := m.PlanLayers(d, "repo", "repos/"+name, set)
 		if err != nil {
 			return nil, warnings, err
 		}

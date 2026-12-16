@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -42,12 +43,19 @@ func migrationRegistry(t *testing.T, final int) *migrate.Registry {
 		registry.SetSupported(kind, final)
 		for from := 1; from < final; from++ {
 			step := bumpFormat(from)
-			if err := registry.Add(kind, step); err != nil {
-				t.Fatal(err)
-			}
+			addIfNew(t, registry, kind, step)
 		}
 	}
 	return registry
+}
+
+// addIfNew registers a test step unless the production registry already has one
+// for the same kind and source format.
+func addIfNew(t *testing.T, registry *migrate.Registry, kind string, step migrate.Migration) {
+	t.Helper()
+	if err := registry.Add(kind, step); err != nil && !strings.Contains(err.Error(), "duplicate") {
+		t.Fatal(err)
+	}
 }
 
 func bumpFormat(from int) migrate.Migration {
@@ -84,7 +92,31 @@ func cleanProject(t *testing.T, r gitx.Runner) (root, clone string) {
 	if _, err := pushLoom(t, r, root, ops.LoomPushOptions{}); err != nil {
 		t.Fatalf("PushLoom: %v", err)
 	}
+	// The migration tests start from a 1.x loom, so the manifest goes back to
+	// format 1 before it is published.
+	downgradeFormat(t, filepath.Join(root, "loom", "loom.json"))
+	if _, err := pushLoom(t, r, root, ops.LoomPushOptions{}); err != nil {
+		t.Fatalf("PushLoom after downgrade: %v", err)
+	}
 	return root, filepath.Join(root, "repos", "api")
+}
+
+// downgradeFormat rewrites the format integer of a JSON file to 1.
+func downgradeFormat(t *testing.T, path string) {
+	t.Helper()
+	data := readFile(t, path)
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc["format"] = 1
+	out, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(out, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func migrateProject(t *testing.T, r gitx.Runner, opts ops.MigrateOptions) (ops.MigrateResult, error) {
@@ -205,9 +237,7 @@ func TestMigrateProjectMissingMigration(t *testing.T) {
 	registry := migrate.NewRegistry()
 	for _, kind := range []string{migrate.KindState, migrate.KindManifest, migrate.KindKnowledge, migrate.KindPointer} {
 		registry.SetSupported(kind, 3)
-		if err := registry.Add(kind, bumpFormat(1)); err != nil {
-			t.Fatal(err)
-		}
+		addIfNew(t, registry, kind, bumpFormat(1))
 	}
 	restore := migrate.SetDefault(registry)
 	defer restore()
@@ -228,14 +258,12 @@ func TestMigrateProjectBrokenMigration(t *testing.T) {
 	registry := migrate.NewRegistry()
 	for _, kind := range []string{migrate.KindState, migrate.KindManifest, migrate.KindKnowledge, migrate.KindPointer} {
 		registry.SetSupported(kind, 2)
-		if err := registry.Add(kind, migrate.Migration{
+		addIfNew(t, registry, kind, migrate.Migration{
 			From: 1,
 			Apply: func(data []byte) ([]byte, error) {
 				return []byte(`{"format":3}`), nil
 			},
-		}); err != nil {
-			t.Fatal(err)
-		}
+		})
 	}
 	restore := migrate.SetDefault(registry)
 	defer restore()
@@ -354,6 +382,12 @@ func TestMigrateProjectUpToDate(t *testing.T) {
 	r := newRunnerWithHome(t, true)
 	root, _ := cleanProject(t, r)
 
+	if _, err := migrateProject(t, r, ops.MigrateOptions{Root: root}); err != nil {
+		t.Fatalf("first MigrateProject: %v", err)
+	}
+	if _, err := pushLoom(t, r, root, ops.LoomPushOptions{}); err != nil {
+		t.Fatalf("PushLoom: %v", err)
+	}
 	result, err := migrateProject(t, r, ops.MigrateOptions{Root: root})
 	if err != nil {
 		t.Fatalf("MigrateProject: %v", err)
@@ -404,5 +438,105 @@ func TestMigrateProjectDryRunSkipsNetwork(t *testing.T) {
 	}
 	if result.Backup != "" {
 		t.Errorf("dry-run made a backup: %s", result.Backup)
+	}
+}
+
+func TestMigrateMCPReposFilter(t *testing.T) {
+	r := newRunnerWithHome(t, true)
+	root, _ := cleanProject(t, r)
+	mcpPath := filepath.Join(root, "loom", "knowledge", "main", "mcp", "db.json")
+	write(t, filepath.Join(root, "loom"), "knowledge/main/mcp/db.json",
+		`{"format":1,"type":"remote","url":"https://example.com/mcp","repos":["*"]}`)
+	if _, err := pushLoom(t, r, root, ops.LoomPushOptions{}); err != nil {
+		t.Fatalf("PushLoom: %v", err)
+	}
+
+	if _, err := migrateProject(t, r, ops.MigrateOptions{Root: root}); err != nil {
+		t.Fatalf("MigrateProject: %v", err)
+	}
+	if got := fileFormat(t, mcpPath); got != 2 {
+		t.Errorf("mcp format = %d, want 2", got)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(readFile(t, mcpPath), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := doc["repos"]; ok {
+		t.Error("the migrated definition still has repos")
+	}
+}
+
+func TestMigrateMCPConcreteReposStops(t *testing.T) {
+	r := newRunnerWithHome(t, true)
+	root, _ := cleanProject(t, r)
+	mcpPath := filepath.Join(root, "loom", "knowledge", "main", "mcp", "db.json")
+	original := `{"format":1,"type":"remote","url":"https://example.com/mcp","repos":["api"]}`
+	write(t, filepath.Join(root, "loom"), "knowledge/main/mcp/db.json", original)
+	if _, err := pushLoom(t, r, root, ops.LoomPushOptions{}); err != nil {
+		t.Fatalf("PushLoom: %v", err)
+	}
+
+	_, err := migrateProject(t, r, ops.MigrateOptions{Root: root})
+	if !failure.Is(err, failure.CodeMigrationMCPRepos) {
+		t.Fatalf("MigrateProject error = %v, want E_MIGRATION_MCP_REPOS", err)
+	}
+	var ferr *failure.Error
+	if !errors.As(err, &ferr) || ferr.Params["name"] != "db" || !strings.Contains(ferr.Params["repos"], "api") {
+		t.Errorf("params = %+v", ferr)
+	}
+	if string(readFile(t, mcpPath)) != original {
+		t.Error("the definition changed after a stopped migration")
+	}
+}
+
+func TestBackupIncludesLayersAndMCP(t *testing.T) {
+	r := newRunnerWithHome(t, true)
+	root := newLoomProject(t, r, newEmptyBare(t, r))
+	addLayer(t, root, "backend", format.Knowledge{
+		Format: 1, Skills: []string{}, Agents: []string{},
+		Expose: format.Expose{Documents: []string{}, Tools: []string{}},
+	}, map[string]string{"AGENTS.md": "# backend\n"})
+	write(t, filepath.Join(root, "loom"), "knowledge/main/mcp/shared.json",
+		`{"format":2,"type":"remote","url":"https://shared.example.com/mcp"}`)
+	write(t, filepath.Join(root, "loom"), "knowledge/backend/mcp/db.json",
+		`{"format":2,"type":"remote","url":"https://db.example.com/mcp"}`)
+
+	backup, err := ops.CreateBackup(r, root, time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("CreateBackup: %v", err)
+	}
+	var manifest ops.BackupManifest
+	if err := store.ReadJSON(filepath.Join(backup.Dir, "manifest.json"), &manifest); err != nil {
+		t.Fatal(err)
+	}
+	sources := map[string]bool{}
+	for _, file := range manifest.Files {
+		sources[file.Source] = true
+	}
+	for _, want := range []string{
+		"loom/knowledge/backend/knowledge.json",
+		"loom/knowledge/main/mcp/shared.json",
+		"loom/knowledge/backend/mcp/db.json",
+	} {
+		if !sources[want] {
+			t.Errorf("backup does not include %s: %+v", want, manifest.Files)
+		}
+	}
+
+	layerPath := filepath.Join(root, "loom", "knowledge", "backend", "knowledge.json")
+	mcpPath := filepath.Join(root, "loom", "knowledge", "backend", "mcp", "db.json")
+	before := string(readFile(t, layerPath)) + string(readFile(t, mcpPath))
+	if err := os.WriteFile(layerPath, []byte(`{"format":1}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mcpPath, []byte(`{"format":1}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ops.RestoreBackup(r, root, backup.Dir); err != nil {
+		t.Fatalf("RestoreBackup: %v", err)
+	}
+	after := string(readFile(t, layerPath)) + string(readFile(t, mcpPath))
+	if after != before {
+		t.Error("the layer descriptor or the layer MCP file was not restored")
 	}
 }

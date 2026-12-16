@@ -552,8 +552,8 @@ func TestCommandsCoverSpec(t *testing.T) {
 		"loom":      {"pull", "push", "relocate"},
 		"repo":      {"add", "fetch", "remove", "list", "check", "relocate"},
 		"agent":     {"add", "remove", "list"},
-		"skill":     {"add", "update", "list", "remove"},
-		"knowledge": {"import", "imports", "settle"},
+		"skill":     {"add", "update", "list", "remove", "enable", "disable"},
+		"knowledge": {"import", "imports", "settle", "new", "assign", "list", "remove"},
 		"mcp":       {"list", "disable", "enable"},
 		"config":    {"lang"},
 	}

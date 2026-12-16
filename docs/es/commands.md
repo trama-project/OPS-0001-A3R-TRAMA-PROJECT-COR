@@ -52,16 +52,25 @@ Los ejemplos indican el shell: **PowerShell** o **bash**.
 ## skill
 
 - `skill :add <origen>` — agrega una skill al pool.
-  `--from git|path`, `--path <subcarpeta>`, `--ref <rama|tag|sha>`.
+  `--from git|path`, `--path <subcarpeta>`, `--ref <rama|tag|sha>`,
+  `--knowledge <k>` (main).
 - `skill :update <id>` - refresca una skill desde su origen registrado; un sha fijado no se mueve, `--ref` lo cambia.
 - `skill :list` — pool, origen, selección y agentes.
 - `skill :remove <id>` — quita una skill y sus materializaciones.
+- `skill :enable <id>` / `skill :disable <id>` — añade o quita una skill en la
+  selección de un knowledge. `--knowledge <k>` (main).
 
 ## knowledge
 
-- `knowledge :import <origen>` — importa conocimiento existente.
+- `knowledge :new <k>` — crea una capa vacía en `loom/knowledge/<k>/`.
+- `knowledge :assign --to <k> <repo>` — asigna un repositorio a una capa;
+  `--to main` quita la asignación.
+- `knowledge :list` — capas, repositorios, skills, comandos y MCP.
+- `knowledge :remove <k>` — lista los archivos y borra una capa sin repositorios
+  tras confirmar.
+- `knowledge :import <origen>` — importa conocimiento existente en una capa.
   `--from repo|path`, `--as knowledge|documents|tools`, `--clean ask|yes|no`,
-  `--dry-run`.
+  `--into <k>` (main), `--dry-run`.
 - `knowledge :imports` — rutas importadas pendientes de normalizar; `--all`
   incluye las resueltas.
 - `knowledge :settle <ruta>` — marca una ruta importada como resuelta; `--all`

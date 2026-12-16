@@ -88,9 +88,6 @@ func JoinProject(r gitx.Runner, opts JoinProjectOptions) (JoinProjectResult, err
 	if !format.SafeName(manifest.Name) {
 		return JoinProjectResult{}, invalidName(manifest.Name)
 	}
-	if err := validateKnowledge(loom); err != nil {
-		return JoinProjectResult{}, err
-	}
 
 	dest := filepath.Join(dir, manifest.Name)
 	if err := ensureDestinationFree(dest); err != nil {
@@ -176,16 +173,6 @@ func readRepoPointer(path string, policy urlnorm.Policy) (format.Pointer, error)
 		return pointer, err
 	}
 	return pointer, nil
-}
-
-// validateKnowledge reads and validates the knowledge descriptor of a loom.
-func validateKnowledge(loom string) error {
-	var knowledge format.Knowledge
-	path := filepath.Join(loom, "knowledge", "main", "knowledge.json")
-	if err := store.ReadFormatted(path, format.SupportedKnowledgeFormat, &knowledge); err != nil {
-		return err
-	}
-	return knowledge.Validate()
 }
 
 // ensureDestinationFree accepts an absent destination or an empty directory.

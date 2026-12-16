@@ -9,6 +9,8 @@ import (
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/knowledge"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/loompath"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/materialize"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/store"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/urlnorm"
@@ -61,7 +63,7 @@ func AddAgent(r gitx.Runner, opts AgentAddOptions) (AgentAddResult, error) {
 	if err != nil {
 		return AgentAddResult{}, err
 	}
-	knowledge, err := loadKnowledge(root)
+	declared, err := loadKnowledge(root)
 	if err != nil {
 		return AgentAddResult{}, err
 	}
@@ -70,7 +72,7 @@ func AddAgent(r gitx.Runner, opts AgentAddOptions) (AgentAddResult, error) {
 	if !ok {
 		return AgentAddResult{}, agentUnknown(opts.Name)
 	}
-	if !containsString(knowledge.Agents, opts.Name) {
+	if !containsString(declared.Agents, opts.Name) {
 		return AgentAddResult{}, agentNotDeclared(opts.Name)
 	}
 	if _, ok := st.Agents[opts.Name]; ok {
@@ -105,10 +107,16 @@ func AddAgent(r gitx.Runner, opts AgentAddOptions) (AgentAddResult, error) {
 	var entries []materialize.Entry
 	var planWarnings []materialize.Warning
 	if mode == "project" {
-		entries, planWarnings, err = m.PlanWithMCP(d, "project", ".", knowledge, mcpPlan.selection(agents[0], "", opts.MCP))
+		entries, planWarnings, err = m.PlanWithMCPLayers(d, "project", ".", knowledge.Main(declared),
+			mcpPlan.selection(agents[0], "", opts.MCP))
 	} else {
 		for _, name := range names {
-			planned, plannedWarnings, err := m.PlanWithMCP(d, "repo", "repos/"+name, knowledge, mcpPlan.selection(agents[0], name, opts.MCP))
+			set, setErr := resolveKnowledge(root, name, opts.URLPolicy)
+			if setErr != nil {
+				return AgentAddResult{}, setErr
+			}
+			planned, plannedWarnings, err := m.PlanWithMCPLayers(d, "repo", "repos/"+name, set,
+				mcpPlan.selection(agents[0], name, opts.MCP))
 			if err != nil {
 				return AgentAddResult{}, err
 			}
@@ -279,7 +287,7 @@ func saveState(root string, st format.State) error {
 
 func loadKnowledge(root string) (format.Knowledge, error) {
 	var knowledge format.Knowledge
-	path := filepath.Join(root, "loom", "knowledge", "main", "knowledge.json")
+	path := loompath.File(filepath.Join(root, "loom"), loompath.Main, "knowledge.json")
 	if err := store.ReadFormatted(path, format.SupportedKnowledgeFormat, &knowledge); err != nil {
 		return format.Knowledge{}, err
 	}

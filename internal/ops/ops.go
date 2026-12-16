@@ -9,6 +9,7 @@ import (
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/loompath"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/store"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/urlnorm"
 )
@@ -72,16 +73,17 @@ func NewProject(r gitx.Runner, opts ProjectNewOptions) (ProjectNewResult, error)
 
 	loom := filepath.Join(root, "loom")
 	const keep = ".gitkeep"
+	mainDir := loompath.Dir(loom, loompath.Main)
 	loomDirs := []string{
 		filepath.Join(loom, "skills"),
-		filepath.Join(loom, "knowledge", "main", "context"),
-		filepath.Join(loom, "knowledge", "main", "context", "imported"),
-		filepath.Join(loom, "knowledge", "main", "commands"),
-		filepath.Join(loom, "knowledge", "main", "agents"),
-		filepath.Join(loom, "knowledge", "main", "mcp"),
-		filepath.Join(loom, "knowledge", "main", "templates"),
-		filepath.Join(loom, "knowledge", "main", "adapters", "claude"),
-		filepath.Join(loom, "knowledge", "main", "adapters", "opencode"),
+		filepath.Join(mainDir, "context"),
+		filepath.Join(mainDir, "context", "imported"),
+		filepath.Join(mainDir, "commands"),
+		filepath.Join(mainDir, "agents"),
+		filepath.Join(mainDir, "mcp"),
+		filepath.Join(mainDir, "templates"),
+		filepath.Join(mainDir, "adapters", "claude"),
+		filepath.Join(mainDir, "adapters", "opencode"),
 		filepath.Join(loom, "documents"),
 		filepath.Join(loom, "tools"),
 	}
@@ -101,7 +103,7 @@ func NewProject(r gitx.Runner, opts ProjectNewOptions) (ProjectNewResult, error)
 	}
 
 	manifest := format.Manifest{
-		Format: 1,
+		Format: format.SupportedManifestFormat,
 		Name:   opts.Name,
 		Repos:  []format.Repo{},
 		Skills: map[string]format.Skill{},
@@ -128,13 +130,13 @@ func NewProject(r gitx.Runner, opts ProjectNewOptions) (ProjectNewResult, error)
 	if err := store.WriteJSON(filepath.Join(loom, "loom.json"), manifest); err != nil {
 		return ProjectNewResult{}, err
 	}
-	if err := store.WriteJSON(filepath.Join(loom, "knowledge", "main", "knowledge.json"), knowledge); err != nil {
+	if err := store.WriteJSON(loompath.File(loom, loompath.Main, "knowledge.json"), knowledge); err != nil {
 		return ProjectNewResult{}, err
 	}
 	if err := store.WriteJSON(filepath.Join(root, ".trama", "state.json"), state); err != nil {
 		return ProjectNewResult{}, err
 	}
-	if err := os.WriteFile(filepath.Join(loom, "knowledge", "main", "AGENTS.md"), []byte(agentsBase), 0o644); err != nil {
+	if err := os.WriteFile(loompath.File(loom, loompath.Main, "AGENTS.md"), []byte(agentsBase), 0o644); err != nil {
 		return ProjectNewResult{}, err
 	}
 	if err := os.WriteFile(filepath.Join(loom, ".gitignore"), []byte(gitignoreBase), 0o644); err != nil {

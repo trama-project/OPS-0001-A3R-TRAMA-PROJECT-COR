@@ -382,6 +382,8 @@ func TestPendingMigrationsBlockWrites(t *testing.T) {
 	} {
 		registry.SetSupported(kind, 2)
 	}
+	// The manifest already ships at format 2; ask for 3 so it is pending too.
+	registry.SetSupported(migrate.KindManifest, 3)
 	restore := migrate.SetDefault(registry)
 	defer restore()
 
@@ -414,7 +416,7 @@ func TestPendingMigrationsBlockWrites(t *testing.T) {
 	knowledgePath := filepath.Join(project.Root, "loom", "knowledge", "main", "knowledge.json")
 	files := strings.Join([]string{
 		statePath + " (1->2)",
-		manifestPath + " (1->2)",
+		manifestPath + " (2->3)",
 		knowledgePath + " (1->2)",
 	}, ", ")
 	stdout, stderr, code = run("repo", ":fetch")
@@ -1114,7 +1116,7 @@ func TestProjectDoctor(t *testing.T) {
 				i18n.T("en", "cli.project.doctor.builtin_version", nil),
 				i18n.T("en", "cli.project.doctor.builtin_state", nil),
 			},
-			{"cmd-trama-normalize", "1.2.1", i18n.T("en", "cli.project.doctor.builtin_active", nil)},
+			{"cmd-trama-normalize", "1.3.0", i18n.T("en", "cli.project.doctor.builtin_active", nil)},
 		}) +
 		line(i18n.T("en", "cli.project.doctor.ok", nil))
 

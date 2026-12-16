@@ -47,8 +47,12 @@ Soluciones habituales:
 - `E_GUARD_PATH` — consulta la ayuda del comando y los parámetros del mensaje.
 - `E_IMPORT_EXISTS` — consulta la ayuda del comando y los parámetros del mensaje.
 - `E_IMPORT_SOURCE` — consulta la ayuda del comando y los parámetros del mensaje.
-- `E_IMPORT_UNKNOWN` — `knowledge :settle` nombra una ruta que no está en el registro de importaciones (`{path}`).
-- `E_LOOM_BEHIND` — consulta la ayuda del comando y los parámetros del mensaje.
+- `E_IMPORT_UNKNOWN` - `knowledge :settle` nombra una ruta que no está en el registro de importaciones (`{path}`).
+- `E_KNOWLEDGE_EXISTS` - `knowledge :new` nombra una capa que ya existe.
+- `E_KNOWLEDGE_IN_USE` - `knowledge :remove` nombra una capa todavía asignada a repositorios (`{repos}`).
+- `E_KNOWLEDGE_RESERVED` - `knowledge :new` o `:remove` nombra la base reservada `main`.
+- `E_KNOWLEDGE_UNKNOWN` - un repositorio nombra una capa sin `knowledge/<k>/knowledge.json`.
+- `E_LOOM_BEHIND` - consulta la ayuda del comando y los parámetros del mensaje.
 - `E_LOOM_DIRTY` — consulta la ayuda del comando y los parámetros del mensaje.
 - `E_LOOM_DIVERGED` — consulta la ayuda del comando y los parámetros del mensaje.
 - `E_LOOM_NO_REMOTE` — consulta la ayuda del comando y los parámetros del mensaje.
@@ -102,11 +106,12 @@ Soluciones habituales:
 - `W_TARGET_TRACKED` — consulta la ayuda del comando y los parámetros del mensaje.
 
 - `E_MCP_UNKNOWN` - `mcp :enable` o `mcp :disable` nombra un servidor que no existe.
-- `W_MCP_EXE_MISSING` - (doctor) el comando del servidor local no esta en `PATH`.
-- `W_MCP_INVALID` - se omitio una definicion MCP canonica; mira `name` y `reason`.
-- `W_MCP_REPO_REFERENCED` - `repo :remove` quito un repositorio que una definicion MCP todavia nombra.
-- `W_MCP_UNKNOWN_REPO` - una definicion MCP nombra un repositorio que no esta en el manifest.
-- `W_MCP_UNTRUSTED` - un servidor local no se materializo hasta que el miembro confia en el.
+- `E_MIGRATION_MCP_REPOS` - una definición MCP de formato 1 se limita a repositorios concretos (`{name}`, `{repos}`); crea una capa, mueve el archivo a `knowledge/<capa>/mcp/` y repite `project :migrate`.
+- `W_KNOWLEDGE_SKILLS_ALL` - (doctor) `main` selecciona todas las skills con `"*"`, así que las capas añadidas no pueden segregarlas.
+- `W_MCP_EXE_MISSING` - (doctor) el comando del servidor local no está en `PATH`.
+- `W_MCP_INVALID` - se omitió una definición MCP canónica; mira `name` y `reason`.
+- `W_MCP_MIGRATION_PENDING` - una definición MCP de formato 1 con una lista concreta de `repos` no se materializó; crea una capa, mueve el archivo y ejecuta `project :migrate` (`name`).
+- `W_MCP_UNTRUSTED` - un servidor local no se materializó hasta que el miembro confía en él.
 - `W_MCP_VAR_MISSING` - (doctor) una variable referenciada no esta definida; nunca se lee su valor.
 - `W_MCP_VAR_CHARS` - (doctor) una variable referenciada contiene `$`, llaves o `%`, que OpenCode podria no expandir; el valor solo se examina en memoria y nunca se imprime, guarda ni registra.
 - `W_ADAPTER_KEY_IGNORED` - un archivo de ajustes del adaptador tiene una clave que Trama no lee; se ignora. Los adaptadores solo pueden definir permisos.

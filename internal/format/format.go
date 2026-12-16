@@ -2,11 +2,13 @@
 package format
 
 import (
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/loompath"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/urlnorm"
 )
 
@@ -14,7 +16,7 @@ import (
 // simulate a newer binary; production keeps the v1 values. The real format
 // migrations live in internal/migrate.
 var (
-	SupportedManifestFormat  = 1
+	SupportedManifestFormat  = 2
 	SupportedKnowledgeFormat = 1
 	SupportedPointerFormat   = 1
 	SupportedStateFormat     = 1
@@ -144,7 +146,12 @@ func (m *Manifest) ValidateWith(policy urlnorm.Policy) error {
 		}
 		urls[normalized] = true
 
-		if repo.Knowledge != "" && repo.Knowledge != "main" {
+		if repo.Knowledge != "" && !isSafeSegment(repo.Knowledge) {
+			return formatInvalid(file)
+		}
+		if m.Format < 2 && repo.Knowledge != "" && repo.Knowledge != "main" {
+			// A 1.x binary only understands "main"; keep that contract so an old
+			// Trama refuses the file with E_FORMAT_NEWER after the format bump.
 			return formatInvalid(file)
 		}
 	}
@@ -186,6 +193,35 @@ func (m *Manifest) ValidateWith(policy urlnorm.Policy) error {
 		}
 	}
 
+	return nil
+}
+
+// KnowledgeName returns the knowledge layer that applies to the repository. An
+// empty value is the legacy "main" of format 1.
+func (r Repo) KnowledgeName() string {
+	if r.Knowledge == "" {
+		return "main"
+	}
+	return r.Knowledge
+}
+
+// ValidateLoom is ValidateWith plus the rule that every knowledge named by a
+// repository exists as knowledge/<k>/knowledge.json under loom.
+func (m *Manifest) ValidateLoom(loom string, policy urlnorm.Policy) error {
+	if err := m.ValidateWith(policy); err != nil {
+		return err
+	}
+	for i := range m.Repos {
+		repo := &m.Repos[i]
+		name := repo.KnowledgeName()
+		if _, err := os.Stat(loompath.File(loom, name, "knowledge.json")); err != nil {
+			if os.IsNotExist(err) {
+				return failure.New(failure.CodeKnowledgeUnknown, "error.knowledge.unknown",
+					map[string]string{"knowledge": name, "repo": repo.Name})
+			}
+			return err
+		}
+	}
 	return nil
 }
 

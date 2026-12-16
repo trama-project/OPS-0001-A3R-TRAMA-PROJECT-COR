@@ -8,8 +8,11 @@
   escribe su pointer y los archivos de agente materializados.
 - **Pointer**: `.trama-loomref.json`, comiteado en cada repo, dice qué loom lo
   posee.
-- **Knowledge**: `knowledge/main/knowledge.json` selecciona skills, declara los
-  agentes soportados y expone documentos/herramientas.
+- **Knowledge**: `knowledge/<k>/knowledge.json` selecciona skills, declara los
+  agentes soportados y expone documentos/herramientas. `main` es la base que
+  siempre aplica; un repositorio puede sumar una capa (`repos[].knowledge`) con
+  instrucciones, comandos, subagentes y servidores MCP. Ver
+  [capas de conocimiento](knowledge-layers.md).
 - **Driver**: las reglas declarativas de un agente (Claude Code, OpenCode):
   rutas destino, estrategias y sonda de versión.
 - **Materialización**: los archivos que Trama escribe en un repo o en la raíz del

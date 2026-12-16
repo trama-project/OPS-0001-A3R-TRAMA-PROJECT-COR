@@ -162,7 +162,6 @@ func buildLocal(name, command string, args []string, env map[string]string) (Imp
 		Command: command,
 		Args:    append([]string(nil), args...),
 		Env:     convertedEnv,
-		Repos:   []string{"*"},
 	}
 	if err := def.Validate(); err != nil {
 		return Imported{}, err
@@ -183,7 +182,6 @@ func buildRemote(name, rawURL string, headers map[string]string) (Imported, erro
 		Type:    TypeRemote,
 		URL:     convertedURL,
 		Headers: convertValues(name, headers, used, &vars),
-		Repos:   []string{"*"},
 	}
 	if err := def.Validate(); err != nil {
 		return Imported{}, err

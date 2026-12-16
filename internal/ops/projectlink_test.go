@@ -246,7 +246,7 @@ func TestLinkProjectPrunesStaleMaterializations(t *testing.T) {
 	r := newRunnerWithHome(t, true)
 	root, loom := newAgentProject(t, r)
 	write(t, loom, "knowledge/main/commands/cmd-extra.md", "---\nname: cmd-extra\ndescription: Extra\n---\nbody\n")
-	writeMCP(t, root, "remote", `{"format":1,"type":"remote","url":"https://example.com/mcp","repos":["*"]}`)
+	writeMCP(t, root, "remote", `{"format":2,"type":"remote","url":"https://example.com/mcp"}`)
 	for _, name := range []string{"claude", "opencode"} {
 		if _, err := ops.AddAgent(r, ops.AgentAddOptions{Root: root, Name: name, URLPolicy: allowFile}); err != nil {
 			t.Fatalf("AddAgent %s: %v", name, err)

@@ -26,8 +26,8 @@ const (
 	TypeRemote = "remote"
 )
 
-// SupportedFormat is the only canonical format understood by 1.1.
-const SupportedFormat = 1
+// SupportedFormat is the only canonical format understood by 1.3.
+const SupportedFormat = 2
 
 // LoomToken is the reserved reference that is resolved to the absolute loom
 // path when a local server is materialized. It is only valid in command and
@@ -60,7 +60,6 @@ type Definition struct {
 	URL      string                     `json:"url,omitempty"`
 	Headers  map[string]string          `json:"headers,omitempty"`
 	OS       []string                   `json:"os,omitempty"`
-	Repos    []string                   `json:"repos"`
 	Claude   map[string]json.RawMessage `json:"claude,omitempty"`
 	OpenCode map[string]json.RawMessage `json:"opencode,omitempty"`
 }
@@ -69,6 +68,22 @@ type Definition struct {
 type Invalid struct {
 	Name   string
 	Reason string
+	// MigrationPending marks a format-1 file with a concrete repos list. It
+	// must not be materialized: the user has to create a layer and migrate.
+	MigrationPending bool
+}
+
+// MigrationPendingError reports a format-1 definition whose repos list names
+// concrete repositories. It can only be resolved by moving the file to a
+// knowledge layer and running project :migrate.
+type MigrationPendingError struct{}
+
+func (MigrationPendingError) Error() string { return "mcp format 1 with a concrete repos list" }
+
+// IsMigrationPending reports whether err is a MigrationPendingError.
+func IsMigrationPending(err error) bool {
+	var target MigrationPendingError
+	return errors.As(err, &target)
 }
 
 // TrustRequest is what the trust prompt needs to show; it never contains a
@@ -84,11 +99,45 @@ type TrustRequest struct {
 // Trama never reads the terminal in tests.
 type Confirmer func(TrustRequest) (bool, error)
 
+// dropLegacyRepos accepts the format-1 canonical file that 1.1/1.2 always
+// wrote with `"repos": ["*"]`. The field is discarded. A concrete list is not
+// widened or guessed: it returns MigrationPendingError so the caller can ask
+// for project :migrate without materializing the server.
+func dropLegacyRepos(data []byte) ([]byte, error) {
+	var header struct {
+		Format int             `json:"format"`
+		Repos  json.RawMessage `json:"repos"`
+	}
+	if err := json.Unmarshal(data, &header); err != nil {
+		return nil, invalidReason(err)
+	}
+	if header.Format != 1 || len(header.Repos) == 0 {
+		return data, nil
+	}
+	var repos []string
+	if err := json.Unmarshal(header.Repos, &repos); err != nil {
+		return nil, errors.New("invalid repos")
+	}
+	if len(repos) > 0 && !(len(repos) == 1 && repos[0] == "*") {
+		return nil, MigrationPendingError{}
+	}
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, invalidReason(err)
+	}
+	delete(doc, "repos")
+	return json.Marshal(doc)
+}
+
 // Parse reads one canonical definition. Unknown fields, a newer format and any
 // rule of SPEC §17.2 make it invalid.
 func Parse(data []byte) (Definition, error) {
+	cleaned, err := dropLegacyRepos(data)
+	if err != nil {
+		return Definition{}, err
+	}
 	var d Definition
-	dec := json.NewDecoder(bytes.NewReader(data))
+	dec := json.NewDecoder(bytes.NewReader(cleaned))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&d); err != nil {
 		return Definition{}, invalidReason(err)
@@ -150,23 +199,6 @@ func (d *Definition) Validate() error {
 		}
 	default:
 		return fmt.Errorf("invalid type %q", d.Type)
-	}
-
-	if len(d.Repos) == 0 {
-		d.Repos = []string{"*"}
-	}
-	seen := map[string]bool{}
-	for _, repo := range d.Repos {
-		if repo != "*" && !format.SafeName(repo) {
-			return fmt.Errorf("invalid repository name %q", repo)
-		}
-		if seen[repo] {
-			return fmt.Errorf("duplicate repository %q", repo)
-		}
-		seen[repo] = true
-	}
-	if len(d.Repos) > 1 && seen["*"] {
-		return errors.New("the wildcard repository cannot be combined with names")
 	}
 
 	if err := validateOverrides("claude", d.Claude); err != nil {
@@ -374,29 +406,6 @@ func (d Definition) References() []string {
 	return names
 }
 
-// AppliesTo reports whether the definition reaches repo.
-func (d Definition) AppliesTo(repo string) bool {
-	for _, name := range d.Repos {
-		if name == "*" || name == repo {
-			return true
-		}
-	}
-	return false
-}
-
-// AppliesToAny reports whether the definition reaches at least one known repo.
-func (d Definition) AppliesToAny(known map[string]bool) bool {
-	for _, name := range d.Repos {
-		if name == "*" {
-			return true
-		}
-		if known[name] {
-			return true
-		}
-	}
-	return false
-}
-
 // TrustHash is the personal approval of a local server: type, command, args and
 // the normalized agent overrides. Any change asks again.
 func TrustHash(d Definition) string {
@@ -468,9 +477,6 @@ func Marshal(d Definition) ([]byte, error) {
 	if d.Format == 0 {
 		d.Format = SupportedFormat
 	}
-	if len(d.Repos) == 0 {
-		d.Repos = []string{"*"}
-	}
 	data, err := json.MarshalIndent(d, "", "  ")
 	if err != nil {
 		return nil, err
@@ -510,7 +516,7 @@ func Load(dir string) ([]Definition, []Invalid, error) {
 		}
 		def, err := Parse(data)
 		if err != nil {
-			invalid = append(invalid, Invalid{Name: name, Reason: err.Error()})
+			invalid = append(invalid, Invalid{Name: name, Reason: err.Error(), MigrationPending: IsMigrationPending(err)})
 			continue
 		}
 		def.Name = name

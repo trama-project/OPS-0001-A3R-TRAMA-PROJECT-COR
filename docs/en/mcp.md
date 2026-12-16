@@ -11,12 +11,12 @@ expects.
 
 ## Canonical file
 
-One file per server: `loom/knowledge/main/mcp/<name>.json`. `<name>` is a safe
+One file per server: `loom/knowledge/<k>/mcp/<name>.json`. `<name>` is a safe
 segment and is also the server name.
 
 ```json
 {
-  "format": 1,
+  "format": 2,
   "type": "local",
   "command": "npx",
   "args": ["-y", "@hovecapital/read-only-postgres-mcp-server"],
@@ -24,7 +24,6 @@ segment and is also the server name.
     "DB_HOST": "${JLM_DB_DB_HOST}",
     "DB_PASSWORD": "${JLM_DB_DB_PASSWORD}"
   },
-  "repos": ["*"],
   "claude": {},
   "opencode": {}
 }
@@ -35,8 +34,11 @@ A remote server replaces `command`, `args` and `env` with `url` and optional
 
 - `type`: `local` requires `command` and accepts `args` and `env`; `remote`
   requires an `http`/`https` `url` and accepts `headers`. `file://` is rejected.
-- `repos`: repository names from `loom.json`, or `["*"]` (default). A name that
-  is not in the manifest produces `W_MCP_UNKNOWN_REPO`.
+- The folder is the selection: a file in `knowledge/main/mcp/` reaches every
+  repository; a file in `knowledge/<k>/mcp/` reaches only the repositories
+  assigned to that layer. Project mode receives only `main`.
+  `project :migrate` removes the format-1 `repos` filter when it is missing or
+  `["*"]`; a concrete list stops with `E_MIGRATION_MCP_REPOS`.
 - `os`: optional list of `windows` and/or `linux`; omit it for every system. An
   unknown value makes the definition invalid. The server is not materialized on
   another system, `mcp :list` shows the column, and the filter is not part of the
@@ -58,7 +60,10 @@ A remote server replaces `command`, `args` and `env` with `url` and optional
 - **References only** in `env`, `headers` and URL credentials: exactly
   `${NAME}`, with `NAME` matching `[A-Z_][A-Z0-9_]*`. A literal value, a default
   such as `${NAME:-x}`, unknown fields or a newer `format` make the definition
-  invalid; it is skipped with `W_MCP_INVALID` and never fails the command.
+  invalid; it is skipped with `W_MCP_INVALID` and never fails the command. A
+  format-1 file with `repos` missing or `["*"]` is still accepted (the field is
+  discarded); a concrete list is skipped with `W_MCP_MIGRATION_PENDING` until you
+  create a layer, move the file and run `project :migrate`.
 
 ## Translation
 
@@ -90,9 +95,10 @@ is kept with `W_LOCAL_EDIT`.
 
 ## Selection and trust
 
-A server reaches a repo when `repos` contains it or `"*"`, the agent is active,
+A server reaches a repo when it lives in `knowledge/main/mcp/` or in that
+repository's layer, the agent is active,
 the member has not disabled it and, for a local server, the member trusts it.
-In project mode every server that reaches at least one repository is written at
+In project mode only the `main` servers are written at
 the project root.
 
 The first time a local server would be materialized on a machine, Trama prints

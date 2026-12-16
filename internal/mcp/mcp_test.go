@@ -8,12 +8,11 @@ import (
 
 func TestParseLocal(t *testing.T) {
 	data := []byte(`{
-  "format": 1,
+  "format": 2,
   "type": "local",
   "command": "npx",
   "args": ["-y", "@acme/server"],
   "env": {"DB_HOST": "${DB_HOST}", "TOKEN": "${DB_PASSWORD}"},
-  "repos": ["api"],
   "claude": {"timeout": 30},
   "opencode": {"enabled": true}
 }`)
@@ -27,21 +26,14 @@ func TestParseLocal(t *testing.T) {
 	if got := strings.Join(def.References(), ","); got != "DB_HOST,DB_PASSWORD" {
 		t.Errorf("references = %q", got)
 	}
-	if !def.AppliesTo("api") || def.AppliesTo("web") {
-		t.Error("repo selection is wrong")
-	}
-	if def.Repos[0] != "api" {
-		t.Errorf("repos = %v", def.Repos)
-	}
 }
 
 func TestParseRemote(t *testing.T) {
 	data := []byte(`{
-  "format": 1,
+  "format": 2,
   "type": "remote",
   "url": "https://${MCP_USER}:${MCP_PASS}@mcp.example.com/sse",
-  "headers": {"Authorization": "${MCP_TOKEN}"},
-  "repos": ["*"]
+  "headers": {"Authorization": "${MCP_TOKEN}"}
 }`)
 	def, err := Parse(data)
 	if err != nil {
@@ -55,13 +47,18 @@ func TestParseRemote(t *testing.T) {
 	}
 }
 
-func TestParseDefaultsRepos(t *testing.T) {
-	def, err := Parse([]byte(`{"format":1,"type":"remote","url":"https://example.com/mcp"}`))
+func TestParseLegacyRepos(t *testing.T) {
+	def, err := Parse([]byte(`{"format":1,"type":"remote","url":"https://example.com/mcp","repos":["*"]}`))
 	if err != nil {
-		t.Fatalf("Parse: %v", err)
+		t.Fatalf("format 1 with repos [\"*\"] = %v", err)
 	}
-	if len(def.Repos) != 1 || def.Repos[0] != "*" {
-		t.Errorf("repos = %v", def.Repos)
+	if def.Type != TypeRemote {
+		t.Errorf("definition = %+v", def)
+	}
+
+	_, err = Parse([]byte(`{"format":1,"type":"remote","url":"https://example.com/mcp","repos":["api"]}`))
+	if !IsMigrationPending(err) {
+		t.Fatalf("concrete repos error = %v, want MigrationPendingError", err)
 	}
 }
 
@@ -95,7 +92,7 @@ func TestOverridesAllowed(t *testing.T) {
 
 func TestOverridesOAuthFalseAndEmpty(t *testing.T) {
 	for _, body := range []string{`false`, `{}`} {
-		data := []byte(`{"format":1,"type":"local","command":"npx","opencode":{"oauth":` + body + `}}`)
+		data := []byte(`{"format":2,"type":"local","command":"npx","opencode":{"oauth":` + body + `}}`)
 		if _, err := Parse(data); err != nil {
 			t.Errorf("oauth %s: %v", body, err)
 		}
@@ -105,40 +102,40 @@ func TestOverridesOAuthFalseAndEmpty(t *testing.T) {
 func TestParseInvalid(t *testing.T) {
 	cases := map[string]string{
 		"missing format":       `{"type":"local","command":"npx"}`,
-		"newer format":         `{"format":2,"type":"local","command":"npx"}`,
-		"unknown field":        `{"format":1,"type":"local","command":"npx","extra":1}`,
-		"bad type":             `{"format":1,"type":"docker","command":"npx"}`,
-		"missing command":      `{"format":1,"type":"local","args":["x"]}`,
-		"local with url":       `{"format":1,"type":"local","command":"npx","url":"https://x"}`,
-		"remote with command":  `{"format":1,"type":"remote","command":"npx","url":"https://x"}`,
-		"literal env":          `{"format":1,"type":"local","command":"npx","env":{"A":"secret"}}`,
-		"default ref":          `{"format":1,"type":"local","command":"npx","env":{"A":"${B:-x}"}}`,
-		"literal header":       `{"format":1,"type":"remote","url":"https://x","headers":{"A":"Bearer x"}}`,
-		"file url":             `{"format":1,"type":"remote","url":"file:///tmp/x"}`,
-		"literal url user":     `{"format":1,"type":"remote","url":"https://user:pass@x"}`,
-		"bad repo":             `{"format":1,"type":"local","command":"npx","repos":["../x"]}`,
-		"wildcard and name":    `{"format":1,"type":"local","command":"npx","repos":["*","api"]}`,
-		"bad override":         `{"format":1,"type":"local","command":"npx","claude":{"x":}}`,
-		"claude command":       `{"format":1,"type":"local","command":"npx","claude":{"command":"other"}}`,
-		"claude args":          `{"format":1,"type":"local","command":"npx","claude":{"args":["x"]}}`,
-		"claude env":           `{"format":1,"type":"local","command":"npx","claude":{"env":{"A":"b"}}}`,
-		"claude unknown":       `{"format":1,"type":"local","command":"npx","claude":{"mode":"x"}}`,
-		"opencode environment": `{"format":1,"type":"local","command":"npx","opencode":{"environment":{"A":"b"}}}`,
-		"opencode url":         `{"format":1,"type":"local","command":"npx","opencode":{"url":"https://x"}}`,
-		"opencode headers":     `{"format":1,"type":"local","command":"npx","opencode":{"headers":{"A":"b"}}}`,
-		"opencode type":        `{"format":1,"type":"local","command":"npx","opencode":{"type":"remote"}}`,
-		"opencode unknown":     `{"format":1,"type":"local","command":"npx","opencode":{"command":"x"}}`,
-		"oauth true":           `{"format":1,"type":"local","command":"npx","opencode":{"oauth":true}}`,
-		"oauth null":           `{"format":1,"type":"local","command":"npx","opencode":{"oauth":null}}`,
-		"oauth string":         `{"format":1,"type":"local","command":"npx","opencode":{"oauth":"x"}}`,
-		"oauth literal":        `{"format":1,"type":"local","command":"npx","opencode":{"oauth":{"clientSecret":"secret"}}}`,
-		"oauth non-string":     `{"format":1,"type":"local","command":"npx","opencode":{"oauth":{"clientSecret":1}}}`,
-		"oauth bad scope":      `{"format":1,"type":"local","command":"npx","opencode":{"oauth":{"scope":1}}}`,
-		"enabled and disabled": `{"format":1,"type":"local","command":"npx","opencode":{"enabled":true,"disabled":false}}`,
-		"disabled string":      `{"format":1,"type":"local","command":"npx","opencode":{"disabled":"no"}}`,
-		"timeout negative":     `{"format":1,"type":"local","command":"npx","claude":{"timeout":-1}}`,
-		"timeout string":       `{"format":1,"type":"local","command":"npx","claude":{"timeout":"10"}}`,
-		"enabled string":       `{"format":1,"type":"local","command":"npx","opencode":{"enabled":"yes"}}`,
+		"newer format":         `{"format":3,"type":"local","command":"npx"}`,
+		"unknown field":        `{"format":2,"type":"local","command":"npx","extra":1}`,
+		"bad type":             `{"format":2,"type":"docker","command":"npx"}`,
+		"missing command":      `{"format":2,"type":"local","args":["x"]}`,
+		"local with url":       `{"format":2,"type":"local","command":"npx","url":"https://x"}`,
+		"remote with command":  `{"format":2,"type":"remote","command":"npx","url":"https://x"}`,
+		"literal env":          `{"format":2,"type":"local","command":"npx","env":{"A":"secret"}}`,
+		"default ref":          `{"format":2,"type":"local","command":"npx","env":{"A":"${B:-x}"}}`,
+		"literal header":       `{"format":2,"type":"remote","url":"https://x","headers":{"A":"Bearer x"}}`,
+		"file url":             `{"format":2,"type":"remote","url":"file:///tmp/x"}`,
+		"literal url user":     `{"format":2,"type":"remote","url":"https://user:pass@x"}`,
+		"bad repo":             `{"format":2,"type":"local","command":"npx","repos":["../x"]}`,
+		"wildcard and name":    `{"format":2,"type":"local","command":"npx","repos":["*","api"]}`,
+		"bad override":         `{"format":2,"type":"local","command":"npx","claude":{"x":}}`,
+		"claude command":       `{"format":2,"type":"local","command":"npx","claude":{"command":"other"}}`,
+		"claude args":          `{"format":2,"type":"local","command":"npx","claude":{"args":["x"]}}`,
+		"claude env":           `{"format":2,"type":"local","command":"npx","claude":{"env":{"A":"b"}}}`,
+		"claude unknown":       `{"format":2,"type":"local","command":"npx","claude":{"mode":"x"}}`,
+		"opencode environment": `{"format":2,"type":"local","command":"npx","opencode":{"environment":{"A":"b"}}}`,
+		"opencode url":         `{"format":2,"type":"local","command":"npx","opencode":{"url":"https://x"}}`,
+		"opencode headers":     `{"format":2,"type":"local","command":"npx","opencode":{"headers":{"A":"b"}}}`,
+		"opencode type":        `{"format":2,"type":"local","command":"npx","opencode":{"type":"remote"}}`,
+		"opencode unknown":     `{"format":2,"type":"local","command":"npx","opencode":{"command":"x"}}`,
+		"oauth true":           `{"format":2,"type":"local","command":"npx","opencode":{"oauth":true}}`,
+		"oauth null":           `{"format":2,"type":"local","command":"npx","opencode":{"oauth":null}}`,
+		"oauth string":         `{"format":2,"type":"local","command":"npx","opencode":{"oauth":"x"}}`,
+		"oauth literal":        `{"format":2,"type":"local","command":"npx","opencode":{"oauth":{"clientSecret":"secret"}}}`,
+		"oauth non-string":     `{"format":2,"type":"local","command":"npx","opencode":{"oauth":{"clientSecret":1}}}`,
+		"oauth bad scope":      `{"format":2,"type":"local","command":"npx","opencode":{"oauth":{"scope":1}}}`,
+		"enabled and disabled": `{"format":2,"type":"local","command":"npx","opencode":{"enabled":true,"disabled":false}}`,
+		"disabled string":      `{"format":2,"type":"local","command":"npx","opencode":{"disabled":"no"}}`,
+		"timeout negative":     `{"format":2,"type":"local","command":"npx","claude":{"timeout":-1}}`,
+		"timeout string":       `{"format":2,"type":"local","command":"npx","claude":{"timeout":"10"}}`,
+		"enabled string":       `{"format":2,"type":"local","command":"npx","opencode":{"enabled":"yes"}}`,
 	}
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -190,19 +187,19 @@ func TestNormalizeJSONCRejectsBroken(t *testing.T) {
 }
 
 func TestParseOSFilter(t *testing.T) {
-	def, err := Parse([]byte(`{"format":1,"type":"local","command":"npx","os":["windows"]}`))
+	def, err := Parse([]byte(`{"format":2,"type":"local","command":"npx","os":["windows"]}`))
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
 	if !def.AppliesToOS("windows") || def.AppliesToOS("linux") {
 		t.Errorf("os = %v", def.OS)
 	}
-	if got, err := Parse([]byte(`{"format":1,"type":"local","command":"npx"}`)); err != nil || !got.AppliesToOS("linux") {
+	if got, err := Parse([]byte(`{"format":2,"type":"local","command":"npx"}`)); err != nil || !got.AppliesToOS("linux") {
 		t.Errorf("omitido debe aplicar a todos: %v %v", got, err)
 	}
 	for _, body := range []string{
-		`{"format":1,"type":"local","command":"npx","os":["plan9"]}`,
-		`{"format":1,"type":"local","command":"npx","os":["windows","windows"]}`,
+		`{"format":2,"type":"local","command":"npx","os":["plan9"]}`,
+		`{"format":2,"type":"local","command":"npx","os":["windows","windows"]}`,
 	} {
 		if _, err := Parse([]byte(body)); err == nil {
 			t.Errorf("expected an error for %s", body)
@@ -211,7 +208,7 @@ func TestParseOSFilter(t *testing.T) {
 }
 
 func TestOSIsNotPartOfTrustHash(t *testing.T) {
-	base := Definition{Format: 1, Type: TypeLocal, Command: "npx"}
+	base := Definition{Format: 2, Type: TypeLocal, Command: "npx"}
 	win := base
 	win.OS = []string{OSWindows}
 	if TrustHash(base) != TrustHash(win) {
@@ -221,8 +218,8 @@ func TestOSIsNotPartOfTrustHash(t *testing.T) {
 
 func TestLoomTokenOnlyInCommandAndArgs(t *testing.T) {
 	valid := []string{
-		`{"format":1,"type":"local","command":"${TRAMA_LOOM}/bin/server"}`,
-		`{"format":1,"type":"local","command":"npx","args":["--root","${TRAMA_LOOM}"]}`,
+		`{"format":2,"type":"local","command":"${TRAMA_LOOM}/bin/server"}`,
+		`{"format":2,"type":"local","command":"npx","args":["--root","${TRAMA_LOOM}"]}`,
 	}
 	for _, body := range valid {
 		if _, err := Parse([]byte(body)); err != nil {
@@ -230,10 +227,10 @@ func TestLoomTokenOnlyInCommandAndArgs(t *testing.T) {
 		}
 	}
 	invalid := []string{
-		`{"format":1,"type":"local","command":"npx","env":{"A":"${TRAMA_LOOM}"}}`,
-		`{"format":1,"type":"remote","url":"https://x","headers":{"A":"${TRAMA_LOOM}"}}`,
-		`{"format":1,"type":"remote","url":"https://${TRAMA_LOOM}@x"}`,
-		`{"format":1,"type":"local","command":"npx","opencode":{"oauth":{"clientSecret":"${TRAMA_LOOM}"}}}`,
+		`{"format":2,"type":"local","command":"npx","env":{"A":"${TRAMA_LOOM}"}}`,
+		`{"format":2,"type":"remote","url":"https://x","headers":{"A":"${TRAMA_LOOM}"}}`,
+		`{"format":2,"type":"remote","url":"https://${TRAMA_LOOM}@x"}`,
+		`{"format":2,"type":"local","command":"npx","opencode":{"oauth":{"clientSecret":"${TRAMA_LOOM}"}}}`,
 	}
 	for _, body := range invalid {
 		if _, err := Parse([]byte(body)); err == nil {
@@ -245,7 +242,7 @@ func TestLoomTokenOnlyInCommandAndArgs(t *testing.T) {
 func TestResolveLoom(t *testing.T) {
 	dir := `C:\work\loom`
 	def := Definition{
-		Format:  1,
+		Format:  2,
 		Type:    TypeLocal,
 		Command: "${TRAMA_LOOM}/bin/server",
 		Args:    []string{"--root", "${TRAMA_LOOM}"},
@@ -260,7 +257,7 @@ func TestResolveLoom(t *testing.T) {
 	if def.Command != "${TRAMA_LOOM}/bin/server" {
 		t.Error("ResolveLoom mutated the input")
 	}
-	if other := ResolveLoom(Definition{Format: 1, Type: TypeLocal, Command: "npx"}, dir); other.Command != "npx" {
+	if other := ResolveLoom(Definition{Format: 2, Type: TypeLocal, Command: "npx"}, dir); other.Command != "npx" {
 		t.Errorf("resolved an unrelated definition: %+v", other)
 	}
 }
@@ -268,7 +265,7 @@ func TestResolveLoom(t *testing.T) {
 func TestMarshalRoundTrip(t *testing.T) {
 	def := Definition{
 		Name:    "db",
-		Format:  1,
+		Format:  2,
 		Type:    TypeLocal,
 		Command: "npx",
 		Args:    []string{"-y", "server"},
@@ -282,14 +279,14 @@ func TestMarshalRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	if got.Command != "npx" || got.Env["DB_HOST"] != "${DB_HOST}" || got.Repos[0] != "*" {
+	if got.Command != "npx" || got.Env["DB_HOST"] != "${DB_HOST}" {
 		t.Errorf("round trip = %+v", got)
 	}
 }
 
 func TestTrustHashChangesWithCommand(t *testing.T) {
-	a := Definition{Format: 1, Type: TypeLocal, Command: "npx", Args: []string{"a"}}
-	b := Definition{Format: 1, Type: TypeLocal, Command: "npx", Args: []string{"b"}}
+	a := Definition{Format: 2, Type: TypeLocal, Command: "npx", Args: []string{"a"}}
+	b := Definition{Format: 2, Type: TypeLocal, Command: "npx", Args: []string{"b"}}
 	if TrustHash(a) == TrustHash(b) {
 		t.Error("hash does not change with the arguments")
 	}
@@ -299,7 +296,7 @@ func TestTrustHashChangesWithCommand(t *testing.T) {
 }
 
 func TestTrustHashIncludesOverrides(t *testing.T) {
-	base := Definition{Format: 1, Type: TypeLocal, Command: "npx"}
+	base := Definition{Format: 2, Type: TypeLocal, Command: "npx"}
 	timeout := func(n string) map[string]json.RawMessage {
 		return map[string]json.RawMessage{"timeout": json.RawMessage(n)}
 	}
@@ -331,19 +328,17 @@ func TestTrustHashIncludesOverrides(t *testing.T) {
 func TestRenderClaude(t *testing.T) {
 	defs := []Definition{{
 		Name:    "db",
-		Format:  1,
+		Format:  2,
 		Type:    TypeLocal,
 		Command: "npx",
 		Args:    []string{"-y", "server"},
 		Env:     map[string]string{"DB_HOST": "${DB_HOST}"},
-		Repos:   []string{"*"},
 	}, {
 		Name:    "remote",
-		Format:  1,
+		Format:  2,
 		Type:    TypeRemote,
 		URL:     "https://${USER}:${PASS}@example.com/mcp",
 		Headers: map[string]string{"Authorization": "${TOKEN}"},
-		Repos:   []string{"*"},
 	}}
 	data, err := RenderClaude(defs, Options{GOOS: "linux"})
 	if err != nil {
@@ -370,7 +365,7 @@ func TestRenderClaude(t *testing.T) {
 }
 
 func TestRenderClaudeWindowsWrapper(t *testing.T) {
-	defs := []Definition{{Name: "db", Format: 1, Type: TypeLocal, Command: "npx", Args: []string{"server"}, Repos: []string{"*"}}}
+	defs := []Definition{{Name: "db", Format: 2, Type: TypeLocal, Command: "npx", Args: []string{"server"}}}
 	lookPath := func(string) (string, error) { return `C:\Program Files\nodejs\npx.cmd`, nil }
 	data, err := RenderClaude(defs, Options{GOOS: "windows", LookPath: lookPath})
 	if err != nil {
@@ -402,12 +397,11 @@ func TestRenderClaudeWindowsWrapper(t *testing.T) {
 func TestRenderOpenCodeLayouts(t *testing.T) {
 	defs := []Definition{{
 		Name:    "db",
-		Format:  1,
+		Format:  2,
 		Type:    TypeLocal,
 		Command: "npx",
 		Args:    []string{"-y", "server"},
 		Env:     map[string]string{"DB_HOST": "${DB_HOST}"},
-		Repos:   []string{"*"},
 	}}
 	v2, err := RenderOpenCode(defs, Options{})
 	if err != nil {
@@ -431,7 +425,7 @@ func TestRenderOpenCodeLayouts(t *testing.T) {
 func TestRenderOpenCodeEnabledDisabled(t *testing.T) {
 	makeDef := func(key, value string) Definition {
 		return Definition{
-			Name: "db", Format: 1, Type: TypeLocal, Command: "npx", Repos: []string{"*"},
+			Name: "db", Format: 2, Type: TypeLocal, Command: "npx",
 			OpenCode: map[string]json.RawMessage{key: json.RawMessage(value)},
 		}
 	}
@@ -467,7 +461,7 @@ func TestRenderOpenCodeEnabledDisabled(t *testing.T) {
 
 func TestRenderOpenCodeOAuthKeys(t *testing.T) {
 	def := Definition{
-		Name: "db", Format: 1, Type: TypeLocal, Command: "npx", Repos: []string{"*"},
+		Name: "db", Format: 2, Type: TypeLocal, Command: "npx",
 		OpenCode: map[string]json.RawMessage{
 			"oauth": json.RawMessage(`{"clientId":"${OAUTH_CLIENT_ID}","clientSecret":"${OAUTH_CLIENT_SECRET}","scope":"read"}`),
 		},
@@ -492,7 +486,7 @@ func TestRenderOpenCodeOAuthKeys(t *testing.T) {
 
 func TestRenderAppliesSafeOverrides(t *testing.T) {
 	def := Definition{
-		Name: "db", Format: 1, Type: TypeLocal, Command: "npx", Repos: []string{"*"},
+		Name: "db", Format: 2, Type: TypeLocal, Command: "npx",
 		Claude: map[string]json.RawMessage{"timeout": json.RawMessage(`30`)},
 		OpenCode: map[string]json.RawMessage{
 			"enabled": json.RawMessage(`false`),
@@ -517,14 +511,14 @@ func TestRenderAppliesSafeOverrides(t *testing.T) {
 
 func TestRenderRejectsUnsafeOverrides(t *testing.T) {
 	claude := Definition{
-		Name: "db", Format: 1, Type: TypeLocal, Command: "npx", Repos: []string{"*"},
+		Name: "db", Format: 2, Type: TypeLocal, Command: "npx",
 		Claude: map[string]json.RawMessage{"command": json.RawMessage(`"other"`)},
 	}
 	if _, err := RenderClaude([]Definition{claude}, Options{GOOS: "linux"}); err == nil {
 		t.Error("RenderClaude accepted a command override")
 	}
 	open := Definition{
-		Name: "db", Format: 1, Type: TypeLocal, Command: "npx", Repos: []string{"*"},
+		Name: "db", Format: 2, Type: TypeLocal, Command: "npx",
 		OpenCode: map[string]json.RawMessage{"environment": json.RawMessage(`{"A":"b"}`)},
 	}
 	if _, err := RenderOpenCode([]Definition{open}, Options{}); err == nil {
@@ -607,22 +601,22 @@ func TestFromOpenCodeV1AndV2(t *testing.T) {
 }
 
 func TestHasLiteralSecret(t *testing.T) {
-	if !HasLiteralSecret([]byte(`{"format":1,"type":"local","command":"npx","env":{"A":"secret"}}`)) {
+	if !HasLiteralSecret([]byte(`{"format":2,"type":"local","command":"npx","env":{"A":"secret"}}`)) {
 		t.Error("literal env not detected")
 	}
-	if !HasLiteralSecret([]byte(`{"format":1,"type":"remote","url":"https://user:pass@x"}`)) {
+	if !HasLiteralSecret([]byte(`{"format":2,"type":"remote","url":"https://user:pass@x"}`)) {
 		t.Error("literal url credentials not detected")
 	}
-	if HasLiteralSecret([]byte(`{"format":1,"type":"local","command":"npx","env":{"A":"${A}"}}`)) {
+	if HasLiteralSecret([]byte(`{"format":2,"type":"local","command":"npx","env":{"A":"${A}"}}`)) {
 		t.Error("reference flagged as literal")
 	}
-	if !HasLiteralSecret([]byte(`{"format":1,"type":"local","command":"npx","opencode":{"oauth":{"clientSecret":"secret"}}}`)) {
+	if !HasLiteralSecret([]byte(`{"format":2,"type":"local","command":"npx","opencode":{"oauth":{"clientSecret":"secret"}}}`)) {
 		t.Error("literal oauth value not detected")
 	}
-	if HasLiteralSecret([]byte(`{"format":1,"type":"local","command":"npx","opencode":{"oauth":{"clientSecret":"${OAUTH_CLIENT_SECRET}","scope":"read"}}}`)) {
+	if HasLiteralSecret([]byte(`{"format":2,"type":"local","command":"npx","opencode":{"oauth":{"clientSecret":"${OAUTH_CLIENT_SECRET}","scope":"read"}}}`)) {
 		t.Error("oauth reference or scope flagged as literal")
 	}
-	if HasLiteralSecret([]byte(`{"format":1,"type":"local","command":"npx","opencode":{"oauth":false}}`)) {
+	if HasLiteralSecret([]byte(`{"format":2,"type":"local","command":"npx","opencode":{"oauth":false}}`)) {
 		t.Error("oauth false flagged as literal")
 	}
 }

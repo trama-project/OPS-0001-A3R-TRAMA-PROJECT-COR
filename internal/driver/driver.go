@@ -13,7 +13,9 @@ import (
 	"strings"
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
+	klayers "github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/knowledge"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/linkfs"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/loompath"
 )
 
 // Piece is one kind of materialized content.
@@ -86,7 +88,14 @@ func Lookup(name string) (Driver, bool) {
 // RenderInstructions generates the instruction file of d for mode. destDir is
 // the absolute destination root and loomDir the absolute loom checkout.
 func RenderInstructions(d Driver, mode, destDir, loomDir string, k format.Knowledge) ([]byte, error) {
-	sources, exposed, err := instructionSources(d, mode, loomDir, k)
+	return RenderInstructionsLayers(d, mode, destDir, loomDir, klayers.Main(k))
+}
+
+// RenderInstructionsLayers is RenderInstructions for an ordered stack of
+// knowledge layers. The base instructions come first; the added layers follow,
+// and a project-mode index is referenced last.
+func RenderInstructionsLayers(d Driver, mode, destDir, loomDir string, set klayers.Set) ([]byte, error) {
+	sources, exposed, err := instructionSources(d, mode, loomDir, set)
 	if err != nil {
 		return nil, err
 	}
@@ -149,28 +158,34 @@ func renderOpenCode(fileDir string, sources []string) ([]byte, error) {
 
 // instructionSources returns the markdown files to reference and the exposed
 // non-markdown files, both in a stable order.
-func instructionSources(d Driver, mode, loomDir string, k format.Knowledge) (sources, exposed []string, err error) {
-	common := filepath.Join(loomDir, "knowledge", "main", "AGENTS.md")
-	if _, err := os.Stat(common); err == nil {
-		sources = append(sources, common)
-	}
+func instructionSources(d Driver, mode, loomDir string, set klayers.Set) (sources, exposed []string, err error) {
+	for _, layer := range set.Layers {
+		common := loompath.File(loomDir, layer.Name, "AGENTS.md")
+		if _, err := os.Stat(common); err == nil {
+			sources = append(sources, common)
+		}
 
-	adapterDir := filepath.Join(loomDir, "knowledge", "main", "adapters", d.Role)
-	adapters, err := markdownFiles(adapterDir)
-	if err != nil {
-		return nil, nil, err
+		adapterDir := loompath.File(loomDir, layer.Name, "adapters", d.Role)
+		adapters, err := markdownFiles(adapterDir)
+		if err != nil {
+			return nil, nil, err
+		}
+		sources = append(sources, adapters...)
 	}
-	sources = append(sources, adapters...)
 
 	if mode != "repo" {
+		if set.IndexPath != "" {
+			sources = append(sources, set.IndexPath)
+		}
 		return sources, nil, nil
 	}
 
-	documentation, err := exposedFiles(filepath.Join(loomDir, "documents"), k.Expose.Documents)
+	expose := set.Expose()
+	documentation, err := exposedFiles(filepath.Join(loomDir, "documents"), expose.Documents)
 	if err != nil {
 		return nil, nil, err
 	}
-	tools, err := exposedFiles(filepath.Join(loomDir, "tools"), k.Expose.Tools)
+	tools, err := exposedFiles(filepath.Join(loomDir, "tools"), expose.Tools)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -294,7 +309,13 @@ func escapeSpaces(rel string) string {
 // SelectedSkills returns the skill ids selected by k. "*" expands to every
 // folder of the pool that contains a SKILL.md, sorted.
 func SelectedSkills(k format.Knowledge, loomDir string) ([]string, error) {
-	if len(k.Skills) == 1 && k.Skills[0] == "*" {
+	return SelectedSkillList(k.Skills, loomDir)
+}
+
+// SelectedSkillList returns the skill ids selected by an explicit list. "*"
+// expands to every folder of the pool that contains a SKILL.md, sorted.
+func SelectedSkillList(skills []string, loomDir string) ([]string, error) {
+	if len(skills) == 1 && skills[0] == "*" {
 		entries, err := os.ReadDir(filepath.Join(loomDir, "skills"))
 		if err != nil {
 			if os.IsNotExist(err) {
@@ -315,5 +336,5 @@ func SelectedSkills(k format.Knowledge, loomDir string) ([]string, error) {
 		sort.Strings(ids)
 		return ids, nil
 	}
-	return append([]string(nil), k.Skills...), nil
+	return append([]string(nil), skills...), nil
 }

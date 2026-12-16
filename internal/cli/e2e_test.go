@@ -333,6 +333,15 @@ func TestEndToEndM4(t *testing.T) {
 	}
 
 	// A creates the project and publishes the format-1 loom.
+	oldManifest, oldKnowledge := format.SupportedManifestFormat, format.SupportedKnowledgeFormat
+	format.SupportedManifestFormat, format.SupportedKnowledgeFormat = 1, 1
+	restoreDefaultRegistry := migrate.SetDefault(migrate.NewRegistry())
+	defer restoreDefaultRegistry()
+	defer func() {
+		format.SupportedManifestFormat = oldManifest
+		format.SupportedKnowledgeFormat = oldKnowledge
+	}()
+
 	workA := t.TempDir()
 	t.Chdir(workA)
 	rootA := filepath.Join(workA, "demo")
@@ -356,15 +365,10 @@ func TestEndToEndM4(t *testing.T) {
 	rootB := filepath.Join(joinDir, "demo")
 
 	// The "new" binary understands format 2 for the shared files.
-	oldManifest, oldKnowledge := format.SupportedManifestFormat, format.SupportedKnowledgeFormat
 	setSupport := func(value int) {
 		format.SupportedManifestFormat = value
 		format.SupportedKnowledgeFormat = value
 	}
-	defer func() {
-		format.SupportedManifestFormat = oldManifest
-		format.SupportedKnowledgeFormat = oldKnowledge
-	}()
 	newRegistry := func() *migrate.Registry {
 		registry := migrate.NewRegistry()
 		step := migrate.Migration{
@@ -378,11 +382,9 @@ func TestEndToEndM4(t *testing.T) {
 				return json.Marshal(doc)
 			},
 		}
-		for _, kind := range []string{migrate.KindManifest, migrate.KindKnowledge} {
-			registry.SetSupported(kind, 2)
-			if err := registry.Add(kind, step); err != nil {
-				t.Fatal(err)
-			}
+		registry.SetSupported(migrate.KindKnowledge, 2)
+		if err := registry.Add(migrate.KindKnowledge, step); err != nil {
+			t.Fatal(err)
 		}
 		return registry
 	}

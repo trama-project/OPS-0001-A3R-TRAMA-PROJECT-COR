@@ -35,6 +35,7 @@ const (
 	DoctorMigrationPending  = "migration.pending"
 	DoctorDuplicateSkills   = "skills.duplicate"
 	DoctorBuiltinOverridden = "builtin.overridden"
+	DoctorKnowledgeShadowed = "knowledge.shadowed"
 )
 
 // DoctorOptions are the inputs of project :doctor.
@@ -132,6 +133,7 @@ func Doctor(r gitx.Runner, opts DoctorOptions) (DoctorReport, error) {
 	}
 
 	report.Findings = append(report.Findings, agentFileFindings(r, root, st, manifest)...)
+	report.Findings = append(report.Findings, knowledgeFindings(root, manifest)...)
 	report.Findings = append(report.Findings, mcpDoctorFindings(root, st, manifest, opts)...)
 
 	if builtins, err := ListBuiltins(root); err == nil {
@@ -415,7 +417,7 @@ func mcpDoctorFindings(root string, st format.State, manifest format.Manifest, o
 					Params: map[string]string{"name": def.Name, "var": variable}})
 				continue
 			}
-			if opts.EnvValue != nil && openCodeReaches(agents, manifest, def) {
+			if opts.EnvValue != nil && openCodeReaches(plan, agents, def.Name) {
 				if value, ok := opts.EnvValue(variable); ok && hasVariableChars(value) {
 					findings = append(findings, DoctorFinding{Code: WMCPVarChars,
 						Params: map[string]string{"name": def.Name, "var": variable}})
@@ -440,25 +442,25 @@ func mcpDoctorFindings(root string, st format.State, manifest format.Manifest, o
 	return findings
 }
 
-// openCodeReaches reports whether an active OpenCode agent receives def.
-func openCodeReaches(agents []mcpAgent, manifest format.Manifest, def mcp.Definition) bool {
-	known := make(map[string]bool, len(manifest.Repos))
-	for _, repo := range manifest.Repos {
-		known[repo.Name] = true
-	}
+// openCodeReaches reports whether an active OpenCode agent receives the server.
+func openCodeReaches(plan mcpPlan, agents []mcpAgent, name string) bool {
 	for _, agent := range agents {
 		if agent.Name != "opencode" {
 			continue
 		}
 		if agent.Mode == "project" {
-			if def.AppliesToAny(known) {
-				return true
+			for _, def := range plan.Project {
+				if def.Name == name {
+					return true
+				}
 			}
 			continue
 		}
 		for _, repo := range agent.Repos {
-			if def.AppliesTo(repo) {
-				return true
+			for _, def := range plan.ByRepo[repo] {
+				if def.Name == name {
+					return true
+				}
 			}
 		}
 	}

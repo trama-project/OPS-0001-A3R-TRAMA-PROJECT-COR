@@ -8,6 +8,7 @@ import (
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/builtin"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/loompath"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/urlnorm"
 )
 
@@ -38,7 +39,7 @@ func ListBuiltins(root string) ([]BuiltinStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	loomCommands := filepath.Join(dir, "loom", "knowledge", "main", "commands")
+	loomCommands := loompath.File(filepath.Join(dir, "loom"), loompath.Main, "commands")
 	out := make([]BuiltinStatus, 0, len(commands))
 	for _, command := range commands {
 		overridden := false

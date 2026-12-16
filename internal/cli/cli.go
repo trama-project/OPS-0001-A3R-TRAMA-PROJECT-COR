@@ -161,6 +161,14 @@ func runWithPolicy(args []string, env func(string) string, stdout, stderr io.Wri
 			return runKnowledgeImports(inv.Actions[0], lang, p)
 		case "settle":
 			return runKnowledgeSettle(inv.Actions[0], lang, p)
+		case "new":
+			return runKnowledgeNew(inv.Actions[0], lang, p, policy)
+		case "assign":
+			return runKnowledgeAssign(inv.Actions[0], lang, p, policy)
+		case "list":
+			return runKnowledgeList(lang, p, policy)
+		case "remove":
+			return runKnowledgeRemove(inv.Actions[0], lang, p, policy)
 		}
 	}
 	if inv.Subject == "mcp" {
@@ -183,6 +191,10 @@ func runWithPolicy(args []string, env func(string) string, stdout, stderr io.Wri
 			return runSkillList(lang, p, policy)
 		case "remove":
 			return runSkillRemove(inv.Actions[0], lang, p, policy)
+		case "enable":
+			return runSkillToggle(inv.Actions[0], true, lang, p, policy)
+		case "disable":
+			return runSkillToggle(inv.Actions[0], false, lang, p, policy)
 		}
 	}
 
@@ -487,10 +499,12 @@ func doctorKey(code string) string {
 		return "cli.project.doctor.duplicate_skills"
 	case ops.DoctorBuiltinOverridden:
 		return "cli.project.doctor.builtin_overridden_finding"
+	case ops.DoctorKnowledgeShadowed:
+		return "cli.project.doctor.knowledge_shadowed"
+	case "W_KNOWLEDGE_SKILLS_ALL":
+		return "cli.project.doctor.knowledge_skills_all"
 	case ops.WMCPInvalid:
 		return "cli.project.doctor.mcp_invalid"
-	case ops.WMCPUnknownRepo:
-		return "cli.project.doctor.mcp_unknown_repo"
 	case ops.WMCPVarMissing:
 		return "cli.project.doctor.mcp_var_missing"
 	case ops.WMCPVarChars:
@@ -926,6 +940,185 @@ func runKnowledgeSettle(action grammar.Action, lang string, p *ui.Printer) int {
 	return 0
 }
 
+// runKnowledgeNew creates an empty knowledge layer.
+func runKnowledgeNew(action grammar.Action, lang string, p *ui.Printer, policy urlnorm.Policy) int {
+	name := ""
+	if action.Arg != nil {
+		name = *action.Arg
+	}
+	runner, root, err := openProject()
+	if err != nil {
+		return fail(p, lang, err)
+	}
+	if code, blocked := pendingWrite(root, lang, p); blocked {
+		return code
+	}
+	info, err := ops.NewKnowledge(root, name)
+	if err != nil {
+		return fail(p, lang, err)
+	}
+	p.OK(i18n.T(lang, "cli.knowledge.new.done", map[string]string{"knowledge": info.Name}))
+	p.Info(i18n.T(lang, "cli.knowledge.new.next", map[string]string{"knowledge": info.Name}))
+	if linked, err := ops.LinkProject(runner, ops.ProjectLinkOptions{Root: root, URLPolicy: policy}); err == nil && linked.Agents > 0 {
+		p.Info(i18n.T(lang, "cli.knowledge.assign.relinked", map[string]string{
+			"agents": strconv.Itoa(linked.Agents), "entries": strconv.Itoa(linked.Entries),
+		}))
+	}
+	return 0
+}
+
+// runKnowledgeAssign changes the layer of one repository and re-materializes.
+func runKnowledgeAssign(action grammar.Action, lang string, p *ui.Printer, policy urlnorm.Policy) int {
+	repo := ""
+	if action.Arg != nil {
+		repo = *action.Arg
+	}
+	to := action.Mod("to")
+	if to == "" {
+		return fail(p, lang, failure.New(failure.CodeCLIMissingValue, "error.cli.missing_value",
+			map[string]string{"flag": "--to"}))
+	}
+	runner, root, err := openProject()
+	if err != nil {
+		return fail(p, lang, err)
+	}
+	if code, blocked := pendingWrite(root, lang, p); blocked {
+		return code
+	}
+	result, err := ops.AssignKnowledge(runner, root, repo, to, policy)
+	if err != nil {
+		return fail(p, lang, err)
+	}
+	p.OK(i18n.T(lang, "cli.knowledge.assign.done", map[string]string{
+		"repo": result.Repo, "knowledge": result.Knowledge,
+	}))
+	if result.Agents > 0 {
+		p.Info(i18n.T(lang, "cli.knowledge.assign.relinked", map[string]string{
+			"agents": strconv.Itoa(result.Agents), "entries": strconv.Itoa(result.Entries),
+		}))
+	}
+	writeMaterializeWarnings(p, lang, result.Warnings)
+	p.Info(i18n.T(lang, "cli.knowledge.push", nil))
+	return 0
+}
+
+// runKnowledgeList prints every layer, its repositories and its size.
+func runKnowledgeList(lang string, p *ui.Printer, policy urlnorm.Policy) int {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return fail(p, lang, err)
+	}
+	root, err := project.Locate(cwd)
+	if err != nil {
+		return fail(p, lang, err)
+	}
+	infos, err := ops.ListKnowledge(root, policy)
+	if err != nil {
+		return fail(p, lang, err)
+	}
+	none := i18n.T(lang, "cli.value.none", nil)
+	rows := [][]string{{
+		i18n.T(lang, "cli.knowledge.list.knowledge", nil),
+		i18n.T(lang, "cli.knowledge.list.repos", nil),
+		i18n.T(lang, "cli.knowledge.list.skills", nil),
+		i18n.T(lang, "cli.knowledge.list.commands", nil),
+		i18n.T(lang, "cli.knowledge.list.mcp", nil),
+	}}
+	for _, info := range infos {
+		repos := strings.Join(info.Repos, ", ")
+		if repos == "" {
+			repos = none
+		}
+		skills := strings.Join(info.Skills, ", ")
+		if skills == "" {
+			skills = none
+		}
+		rows = append(rows, []string{
+			info.Name, repos, skills,
+			strconv.Itoa(info.Commands), strconv.Itoa(info.MCP),
+		})
+	}
+	p.Table(rows)
+	return 0
+}
+
+// runKnowledgeRemove lists the files and removes an unused layer on confirmation.
+func runKnowledgeRemove(action grammar.Action, lang string, p *ui.Printer, policy urlnorm.Policy) int {
+	name := ""
+	if action.Arg != nil {
+		name = *action.Arg
+	}
+	runner, root, err := openProject()
+	if err != nil {
+		return fail(p, lang, err)
+	}
+	if code, blocked := pendingWrite(root, lang, p); blocked {
+		return code
+	}
+	var confirm func([]string) (bool, error)
+	if stdinIsTerminal() {
+		confirm = func(files []string) (bool, error) {
+			p.Prompt(i18n.T(lang, "cli.knowledge.remove.list", map[string]string{"knowledge": name}))
+			for _, file := range files {
+				p.Prompt(file)
+			}
+			p.Prompt(i18n.T(lang, "cli.knowledge.remove.ask", nil))
+			return readYes(stdinReader)
+		}
+	}
+	result, err := ops.RemoveKnowledge(root, name, confirm, policy)
+	if err != nil {
+		return fail(p, lang, err)
+	}
+	if result.Removed == 0 {
+		p.Info(i18n.T(lang, "cli.knowledge.remove.cancelled", map[string]string{"knowledge": name}))
+		return 0
+	}
+	p.OK(i18n.T(lang, "cli.knowledge.remove.done", map[string]string{
+		"knowledge": name, "count": strconv.Itoa(result.Removed),
+	}))
+	if linked, err := ops.LinkProject(runner, ops.ProjectLinkOptions{Root: root, URLPolicy: policy}); err == nil && linked.Agents > 0 {
+		p.Info(i18n.T(lang, "cli.knowledge.assign.relinked", map[string]string{
+			"agents": strconv.Itoa(linked.Agents), "entries": strconv.Itoa(linked.Entries),
+		}))
+	}
+	p.Info(i18n.T(lang, "cli.knowledge.push", nil))
+	return 0
+}
+
+// runSkillToggle enables or disables one skill in one knowledge selection.
+func runSkillToggle(action grammar.Action, enable bool, lang string, p *ui.Printer, policy urlnorm.Policy) int {
+	id := ""
+	if action.Arg != nil {
+		id = *action.Arg
+	}
+	version := action.Mod("knowledge")
+	runner, root, err := openProject()
+	if err != nil {
+		return fail(p, lang, err)
+	}
+	if code, blocked := pendingWrite(root, lang, p); blocked {
+		return code
+	}
+	result, err := ops.SetSkillSelection(runner, root, version, id, enable, policy)
+	if err != nil {
+		return fail(p, lang, err)
+	}
+	key := "cli.skill.disable.done"
+	if enable {
+		key = "cli.skill.enable.done"
+	}
+	p.OK(i18n.T(lang, key, map[string]string{"skill": result.Skill, "knowledge": result.Knowledge}))
+	if result.Agents > 0 {
+		p.Info(i18n.T(lang, "cli.skill.toggle.relinked", map[string]string{
+			"agents": strconv.Itoa(result.Agents), "entries": strconv.Itoa(result.Entries),
+		}))
+	}
+	writeMaterializeWarnings(p, lang, result.Warnings)
+	p.Info(i18n.T(lang, "cli.skill.push", nil))
+	return 0
+}
+
 // runKnowledgeImport imports existing agent knowledge into the loom.
 func runKnowledgeImport(action grammar.Action, lang string, p *ui.Printer, policy urlnorm.Policy) int {
 	source := ""
@@ -956,6 +1149,7 @@ func runKnowledgeImport(action grammar.Action, lang string, p *ui.Printer, polic
 		From:        from,
 		As:          as,
 		Clean:       clean,
+		Into:        action.Mod("into"),
 		DryRun:      action.Mod("dry-run") == "true",
 		Interactive: interactive,
 		URLPolicy:   policy,
@@ -1053,6 +1247,7 @@ func runSkillAdd(action grammar.Action, lang string, p *ui.Printer, policy urlno
 		From:        from,
 		Path:        action.Mod("path"),
 		Ref:         action.Mod("ref"),
+		Knowledge:   action.Mod("knowledge"),
 		Interactive: interactive,
 		URLPolicy:   policy,
 	})
@@ -1607,10 +1802,10 @@ func writeMaterializeWarnings(p *ui.Printer, lang string, warnings []materialize
 			p.Warn(i18n.T(lang, "warn.import.nothing", nil))
 		case ops.WMCPInvalid:
 			p.Warn(i18n.T(lang, "warn.mcp.invalid", warning.Params))
+		case ops.WMCPMigrationPending:
+			p.Warn(i18n.T(lang, "warn.mcp.migration_pending", warning.Params))
 		case ops.WMCPUntrusted:
 			p.Warn(i18n.T(lang, "warn.mcp.untrusted", warning.Params))
-		case ops.WMCPUnknownRepo:
-			p.Warn(i18n.T(lang, "warn.mcp.unknown_repo", warning.Params))
 		case ops.WMCPVarChars:
 			p.Warn(i18n.T(lang, "warn.mcp.var_chars", warning.Params))
 		}
@@ -1662,8 +1857,6 @@ func writeWarnings(p *ui.Printer, lang string, warnings []ops.Warning) {
 			}))
 		case ops.WarningPublicRepoPrivateLoom:
 			p.Warn(i18n.T(lang, "warn.public_repo_private_loom", nil))
-		case ops.WMCPRepoReferenced:
-			p.Warn(i18n.T(lang, "warn.mcp.repo_referenced", warning.Params))
 		case ops.WarningRelocateMissingClone:
 			p.Warn(i18n.T(lang, "warn.relocate.missing_clone", warning.Params))
 		}
