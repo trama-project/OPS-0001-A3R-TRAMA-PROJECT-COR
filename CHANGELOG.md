@@ -4,6 +4,25 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.2] - unreleased
+
+Fix for the migration dead end of `loom :push`.
+
+### Fixed
+
+- `loom :push` no longer refuses with `E_MIGRATE_PENDING` when the project has
+  pending migrations. It prints them as a warning (text and `--json`,
+  `W_MIGRATE_PENDING`) and commits and pushes anyway, because pushing is what
+  leaves the loom clean so `project :migrate` can run. A local file newer than
+  this binary is still refused with `E_FORMAT_NEWER`.
+- `project :migrate` still requires a clean loom (it never mixes user changes
+  with the migration). `loom :pull` was already exempt from pending migrations.
+
+### Notes
+
+- v1.3.0 was tagged but never published (its CI failed); its content shipped in
+  1.3.1.
+
 ## [1.3.1] - 2026-12-16
 
 Knowledge layers: `main` is the base and every repository may add one layer.

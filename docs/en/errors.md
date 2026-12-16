@@ -8,7 +8,7 @@ Common fixes:
 
 - CLI usage errors exit 2: check `trama <subject> --help`.
 - `E_PROJECT_NOT_FOUND`: run commands inside a project root.
-- `E_MIGRATE_PENDING`: run `trama project :migrate`.
+- `E_MIGRATE_PENDING`: run `trama project :migrate` (after `trama loom :push` if the loom is dirty; `loom :push` only warns about pending migrations).
 - `E_LOOM_BEHIND`: run `trama loom :pull` before pushing.
 - `E_GIT_IDENTITY`: configure `user.name` and `user.email`.
 - `E_IMPORT_EXISTS`: remove or rename `context/imported/<source>`.
@@ -60,7 +60,7 @@ Common fixes:
 - `E_MIGRATE_BROKEN` — see the command help and the message parameters.
 - `E_MIGRATE_FAILED` — see the command help and the message parameters.
 - `E_MIGRATE_MISSING` — see the command help and the message parameters.
-- `E_MIGRATE_PENDING` — see the command help and the message parameters.
+- `E_MIGRATE_PENDING` — a writing command found files that need migration (`{files}`); nothing was written. `loom :push` and `loom :pull` are exempt: `loom :push` only warns. Run `trama project :migrate`.
 - `E_POINTER_FOREIGN` — see the command help and the message parameters.
 - `E_POINTER_MISSING` — see the command help and the message parameters.
 - `E_POINTER_NOT_OURS` — see the command help and the message parameters.

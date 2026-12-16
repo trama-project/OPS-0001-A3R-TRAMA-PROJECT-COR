@@ -29,7 +29,9 @@ Examples label the shell: **PowerShell** or **bash**.
 ## loom
 
 - `loom :pull` — fast-forward the loom and re-materialize the agents.
-- `loom :push` — commit and publish the loom. `--message <text>`.
+- `loom :push` - commit and publish the loom. `--message <text>`.
+  Pending migrations are shown as a warning and do not block the push; run
+  `project :migrate` afterwards and push again.
 - `loom :relocate <url>` - change the loom origin and rewrite every repo pointer; resumable. `--dry-run`, `--from <old-url>` when the origin is already the new URL.
 
 ## repo

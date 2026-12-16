@@ -784,7 +784,7 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 		}
 		switch action.Name {
 		case "push":
-			if err := migrate.EnsureNoPending(root); err != nil {
+			if err := pendingFormatNewer(root); err != nil {
 				return fail(err)
 			}
 			result, err := ops.PushLoom(runner, ops.LoomPushOptions{Root: root, Message: action.Mod("message")})
@@ -792,7 +792,7 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 				return fail(err)
 			}
 			return write(true, loomPushData{Changes: result.Changes, Subject: result.Subject, Branch: result.Branch, Remote: result.Remote,
-				Committed: result.Committed, Pushed: result.Pushed, UpToDate: result.UpToDate}, nil, nil)
+				Committed: result.Committed, Pushed: result.Pushed, UpToDate: result.UpToDate}, nil, pendingWarnings(lang, root))
 		case "pull":
 			result, err := ops.PullLoom(runner, ops.LoomPullOptions{Root: root, URLPolicy: policy})
 			if err != nil {
@@ -1055,6 +1055,25 @@ func opsWarnings(lang string, warnings []ops.Warning) []jsonWarning {
 
 func pushWarningsJSON(lang string, warnings []ops.Warning) []jsonWarning {
 	return opsWarnings(lang, warnings)
+}
+
+// pendingFormatNewer refuses only files newer than this binary understands.
+// Pending migrations are reported as warnings instead (loom :push).
+func pendingFormatNewer(root string) error {
+	files, err := migrate.Default().PendingProject(root)
+	if err != nil {
+		return err
+	}
+	for _, file := range files {
+		if file.Status == migrate.Newer {
+			return failure.New(failure.CodeFormatNewer, "error.format.newer", map[string]string{
+				"file":      file.Path,
+				"found":     strconv.Itoa(file.Found),
+				"supported": strconv.Itoa(file.Supported),
+			})
+		}
+	}
+	return nil
 }
 
 func pendingWarnings(lang, root string) []jsonWarning {

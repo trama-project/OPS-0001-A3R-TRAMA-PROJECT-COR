@@ -8,7 +8,7 @@ Soluciones habituales:
 
 - Los errores de uso salen con 2: revisa `trama <sujeto> --help`.
 - `E_PROJECT_NOT_FOUND`: ejecuta dentro de la raíz del proyecto.
-- `E_MIGRATE_PENDING`: ejecuta `trama project :migrate`.
+- `E_MIGRATE_PENDING`: ejecuta `trama project :migrate` (antes `trama loom :push` si el loom está sucio; `loom :push` solo avisa de las migraciones pendientes).
 - `E_LOOM_BEHIND`: ejecuta `trama loom :pull` antes de empujar.
 - `E_GIT_IDENTITY`: configura `user.name` y `user.email`.
 - `E_IMPORT_EXISTS`: borra o renombra `context/imported/<fuente>`.
@@ -60,7 +60,7 @@ Soluciones habituales:
 - `E_MIGRATE_BROKEN` — consulta la ayuda del comando y los parámetros del mensaje.
 - `E_MIGRATE_FAILED` — consulta la ayuda del comando y los parámetros del mensaje.
 - `E_MIGRATE_MISSING` — consulta la ayuda del comando y los parámetros del mensaje.
-- `E_MIGRATE_PENDING` — consulta la ayuda del comando y los parámetros del mensaje.
+- `E_MIGRATE_PENDING` — un comando de escritura encontró archivos que necesitan migración (`{files}`); no se escribió nada. `loom :push` y `loom :pull` están exentos: `loom :push` solo avisa. Ejecuta `trama project :migrate`.
 - `E_POINTER_FOREIGN` — consulta la ayuda del comando y los parámetros del mensaje.
 - `E_POINTER_MISSING` — consulta la ayuda del comando y los parámetros del mensaje.
 - `E_POINTER_NOT_OURS` — consulta la ayuda del comando y los parámetros del mensaje.

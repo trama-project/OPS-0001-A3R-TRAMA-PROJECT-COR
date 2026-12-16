@@ -30,7 +30,9 @@ Los ejemplos indican el shell: **PowerShell** o **bash**.
 ## loom
 
 - `loom :pull` — trae el loom y re-materializa los agentes.
-- `loom :push` — comitea y publica el loom. `--message <texto>`.
+- `loom :push` - comitea y publica el loom. `--message <texto>`.
+  Las migraciones pendientes se muestran como aviso y no bloquean el push;
+  ejecuta `project :migrate` después y vuelve a publicar.
 - `loom :relocate <url>` - cambia el origen del loom y reescribe los pointers; reanudable. `--dry-run`, `--from <url-vieja>` cuando el origin ya es la URL nueva.
 
 ## repo

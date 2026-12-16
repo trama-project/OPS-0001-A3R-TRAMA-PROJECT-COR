@@ -526,6 +526,36 @@ func pendingWrite(root, lang string, p *ui.Printer) (int, bool) {
 	return 0, false
 }
 
+// pendingAdvisory prints pending migrations as warnings and refuses only a
+// newer local format. loom :push uses it: pushing is what leaves the loom clean
+// so project :migrate can run afterwards.
+func pendingAdvisory(root, lang string, p *ui.Printer) (int, bool) {
+	files, err := migrate.Default().PendingProject(root)
+	if err != nil {
+		return fail(p, lang, err), true
+	}
+	for _, file := range files {
+		if file.Status == migrate.Newer {
+			return fail(p, lang, failure.New(failure.CodeFormatNewer, "error.format.newer", map[string]string{
+				"file":      file.Path,
+				"found":     strconv.Itoa(file.Found),
+				"supported": strconv.Itoa(file.Supported),
+			})), true
+		}
+	}
+	for _, file := range files {
+		if file.Status == migrate.NeedsMigration {
+			p.Warn(i18n.T(lang, "cli.project.status.migration_pending", map[string]string{
+				"path":      file.Path,
+				"kind":      file.Kind,
+				"found":     strconv.Itoa(file.Found),
+				"supported": strconv.Itoa(file.Supported),
+			}))
+		}
+	}
+	return 0, false
+}
+
 // progress shows the progress indicator unless git may prompt or color is off.
 func progress(p *ui.Printer, lang, key string, interactive bool) func() {
 	if interactive || !p.Progress {
@@ -541,7 +571,7 @@ func runLoomPush(action grammar.Action, lang string, p *ui.Printer) int {
 	if err != nil {
 		return fail(p, lang, err)
 	}
-	if code, blocked := pendingWrite(root, lang, p); blocked {
+	if code, blocked := pendingAdvisory(root, lang, p); blocked {
 		return code
 	}
 	interactive := stdinIsTerminal()
