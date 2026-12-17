@@ -4,6 +4,7 @@
 package materialize
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -79,6 +80,28 @@ type Entry struct {
 	MCP bool
 }
 
+// LoomPathMarker is the portable placeholder that a command, subagent or
+// builtin file carries instead of a machine-specific loom path. It is replaced
+// at materialization time with the absolute local loom path.
+const LoomPathMarker = "{{loom-absolute-path}}"
+
+// LoomPath returns the absolute loom path with '/' separators. Forward slashes
+// work in Windows and Linux agent shells and match the paths git shows.
+func LoomPath(loomDir string) string {
+	if abs, err := filepath.Abs(loomDir); err == nil {
+		loomDir = abs
+	}
+	return filepath.ToSlash(loomDir)
+}
+
+// SubstituteLoomPath replaces LoomPathMarker with the absolute loom path.
+func SubstituteLoomPath(content []byte, loomDir string) []byte {
+	if !bytes.Contains(content, []byte(LoomPathMarker)) {
+		return content
+	}
+	return bytes.ReplaceAll(content, []byte(LoomPathMarker), []byte(LoomPath(loomDir)))
+}
+
 // Manager materializes for one project.
 type Manager struct {
 	Root             string
@@ -87,6 +110,10 @@ type Manager struct {
 	DirLink          bool
 	FileLink         bool
 	BuiltinsDisabled map[string]bool
+	// RebuildCopies makes Apply delete and regenerate planned file copies
+	// (commands, subagents and builtins) even when their hash matches or they
+	// were edited by hand. LinkProject and AddAgent enable it.
+	RebuildCopies bool
 }
 
 // MCPSelection is the set of MCP servers that reach one agent destination.
@@ -396,6 +423,7 @@ func (m *Manager) canonicalEntries(d driver.Driver, mode, dest string, set knowl
 				if overrideData, err := os.ReadFile(override); err == nil {
 					content = overrideData
 				}
+				content = SubstituteLoomPath(content, m.LoomDir)
 
 				entry := Entry{
 					Target:   joinRel(dest, path.Join(targetDir, file.Name())),
@@ -457,6 +485,7 @@ func (m *Manager) builtinEntries(d driver.Driver, mode, dest string, overridden 
 				content = overrideData
 			}
 		}
+		content = SubstituteLoomPath(content, m.LoomDir)
 		entries = append(entries, Entry{
 			Target:   joinRel(dest, path.Join(targetDir, command.FileName)),
 			Kind:     FileKind,
@@ -522,52 +551,65 @@ func (m *Manager) applyEntry(entry Entry, st *format.State, guards map[string]*g
 
 		existing := st.Materialized[index]
 		strategy := linkfs.Strategy(existing.Strategy)
-
-		switch strategy {
-		case linkfs.Link:
-			if !isLinkInfo(info) {
+		forceRebuild := m.RebuildCopies && entry.Kind == FileKind &&
+			entry.Strategy == linkfs.Copy && strategy == linkfs.Copy
+		if forceRebuild {
+			if g != nil && g.Tracked(rel) {
+				return []Warning{{Code: WTargetTracked, Params: map[string]string{"repo": repo, "path": entry.Target}}}, nil
+			}
+			if !info.Mode().IsRegular() || isLinkInfo(info) {
 				return []Warning{{Code: WLocalEdit, Params: map[string]string{"path": entry.Target}}}, nil
 			}
-			target, err := linkfs.LinkTarget(abs)
-			if err != nil || !samePath(target, entry.Source) {
-				return []Warning{{Code: WLocalEdit, Params: map[string]string{"path": entry.Target}}}, nil
-			}
-			return nil, nil
-
-		case linkfs.Copy, linkfs.Reference:
-			current, err := linkfs.HashTree(abs)
-			if err != nil {
-				return []Warning{{Code: WLocalEdit, Params: map[string]string{"path": entry.Target}}}, nil
-			}
-			if current != existing.Hash {
-				return []Warning{{Code: WLocalEdit, Params: map[string]string{"path": entry.Target}}}, nil
-			}
-
-			desired := entry.Hash
-			if strategy == linkfs.Copy && entry.Source != "" {
-				desired, err = linkfs.HashTree(entry.Source)
-				if err != nil {
-					return nil, err
-				}
-			}
-			if current == desired {
-				updateMaterialized(st, format.Materialized{
-					Target: entry.Target, Kind: entry.Kind, Strategy: string(strategy),
-					Agent: entry.Agent, Hash: current,
-				})
-				return nil, nil
-			}
-
-			if entry.Kind == DirKind {
-				if err := removeTree(m.Root, entry.Target, g, rel); err != nil {
-					return nil, err
-				}
-			} else if err := removeFile(m.Root, entry.Target, g, rel); err != nil {
+			if err := removeFile(m.Root, entry.Target, g, rel); err != nil {
 				return nil, err
 			}
+		} else {
+			switch strategy {
+			case linkfs.Link:
+				if !isLinkInfo(info) {
+					return []Warning{{Code: WLocalEdit, Params: map[string]string{"path": entry.Target}}}, nil
+				}
+				target, err := linkfs.LinkTarget(abs)
+				if err != nil || !samePath(target, entry.Source) {
+					return []Warning{{Code: WLocalEdit, Params: map[string]string{"path": entry.Target}}}, nil
+				}
+				return nil, nil
 
-		default:
-			return []Warning{{Code: WLocalEdit, Params: map[string]string{"path": entry.Target}}}, nil
+			case linkfs.Copy, linkfs.Reference:
+				current, err := linkfs.HashTree(abs)
+				if err != nil {
+					return []Warning{{Code: WLocalEdit, Params: map[string]string{"path": entry.Target}}}, nil
+				}
+				if current != existing.Hash {
+					return []Warning{{Code: WLocalEdit, Params: map[string]string{"path": entry.Target}}}, nil
+				}
+
+				desired := entry.Hash
+				if strategy == linkfs.Copy && entry.Source != "" {
+					desired, err = linkfs.HashTree(entry.Source)
+					if err != nil {
+						return nil, err
+					}
+				}
+				if current == desired {
+					updateMaterialized(st, format.Materialized{
+						Target: entry.Target, Kind: entry.Kind, Strategy: string(strategy),
+						Agent: entry.Agent, Hash: current,
+					})
+					return nil, nil
+				}
+
+				if entry.Kind == DirKind {
+					if err := removeTree(m.Root, entry.Target, g, rel); err != nil {
+						return nil, err
+					}
+				} else if err := removeFile(m.Root, entry.Target, g, rel); err != nil {
+					return nil, err
+				}
+
+			default:
+				return []Warning{{Code: WLocalEdit, Params: map[string]string{"path": entry.Target}}}, nil
+			}
 		}
 	} else if index >= 0 {
 		st.Materialized = append(st.Materialized[:index], st.Materialized[index+1:]...)

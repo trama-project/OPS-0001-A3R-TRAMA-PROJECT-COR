@@ -259,8 +259,8 @@ func TestLinkMissingFetch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LinkProject: %v", err)
 	}
-	if result.Entries != 6 {
-		t.Errorf("entries = %d, want 6", result.Entries)
+	if result.Entries != 8 {
+		t.Errorf("entries = %d, want 8", result.Entries)
 	}
 	for _, name := range []string{"api", "bot"} {
 		if _, err := os.Stat(filepath.Join(root, "repos", name, "CLAUDE.md")); err != nil {

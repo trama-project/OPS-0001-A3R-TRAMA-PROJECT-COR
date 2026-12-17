@@ -104,6 +104,7 @@ func AddAgent(r gitx.Runner, opts AgentAddOptions) (AgentAddResult, error) {
 	}
 
 	m := materialize.New(root, filepath.Join(root, "loom"), r)
+	m.RebuildCopies = true
 	var entries []materialize.Entry
 	var planWarnings []materialize.Warning
 	if mode == "project" {

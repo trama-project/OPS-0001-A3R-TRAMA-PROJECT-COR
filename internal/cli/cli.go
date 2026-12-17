@@ -501,6 +501,8 @@ func doctorKey(code string) string {
 		return "cli.project.doctor.builtin_overridden_finding"
 	case ops.DoctorKnowledgeShadowed:
 		return "cli.project.doctor.knowledge_shadowed"
+	case ops.DoctorStaleCopy:
+		return "cli.project.doctor.materialization_stale"
 	case "W_KNOWLEDGE_SKILLS_ALL":
 		return "cli.project.doctor.knowledge_skills_all"
 	case ops.WMCPInvalid:

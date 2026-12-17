@@ -89,8 +89,8 @@ func TestAddAgentRepoAll(t *testing.T) {
 			content++
 		}
 	}
-	if content != 6 {
-		t.Errorf("content entries = %d, want 6 (plus mkdir bookkeeping)", content)
+	if content != 8 {
+		t.Errorf("content entries = %d, want 8 (plus mkdir bookkeeping)", content)
 	}
 	if len(st.ExcludeBlocks) != 2 {
 		t.Errorf("exclude blocks = %+v", st.ExcludeBlocks)

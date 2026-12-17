@@ -19,10 +19,10 @@ Los ejemplos indican el shell: **PowerShell** o **bash**.
   ```powershell
   trama project :join https://github.com/x/loom --dir .
   ```
-- `project :link` — re-materializa todos los agentes activos y quita archivos obsoletos de Trama. `--missing ask|fetch|abort`.
+- `project :link` — re-materializa todos los agentes activos y quita archivos obsoletos de Trama. `--missing ask|fetch|abort`. Las copias generadas de comandos, subagentes y builtins se reconstruyen siempre, aunque estén editadas; un destino versionado en git no se sobrescribe.
 - `project :unlink` — quita todas las materializaciones y deja los agentes activos.
 - `project :status` — estado offline del loom, los repos y los agentes.
-- `project :doctor` — diagnóstico, versiones de agentes y hallazgos.
+- `project :doctor` — diagnóstico, versiones de agentes y hallazgos (`materialization.stale` sugiere `project :link`).
 - `project :migrate` — aplica migraciones de formato pendientes. `--dry-run`.
 - `project :builtins` — lista los comandos incluidos con Trama.
   `--disable <nombre>` / `--enable <nombre>`.

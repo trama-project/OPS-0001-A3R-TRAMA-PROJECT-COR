@@ -1017,7 +1017,7 @@ func TestEndToEndM2(t *testing.T) {
 
 	stdout, stderr, code = run("project", ":link")
 	requireOK("project :link", stdout, stderr, code,
-		line(i18n.T("en", "cli.project.link.done", map[string]string{"agents": "2", "entries": "9"})))
+		line(i18n.T("en", "cli.project.link.done", map[string]string{"agents": "2", "entries": "12"})))
 	for name, dir := range map[string]string{"api": cloneAPI, "bot": cloneBot} {
 		if got := treeHash(t, dir); got == baseline[name] {
 			t.Errorf("%s was not re-materialized by link", name)

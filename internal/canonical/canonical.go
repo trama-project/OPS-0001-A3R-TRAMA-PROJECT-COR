@@ -197,8 +197,14 @@ func (d Document) Render(agent string, subagent bool) ([]byte, error) {
 	default:
 		return nil, fmt.Errorf("unknown agent %q", agent)
 	}
+	body := d.Body
+	tool := "AskUserQuestion"
+	if agent == "opencode" {
+		tool = "question"
+	}
+	body = strings.ReplaceAll(body, "{{ask-tool}}", tool)
 	b.WriteString("---\n")
-	b.WriteString(d.Body)
+	b.WriteString(body)
 	return []byte(b.String()), nil
 }
 

@@ -817,8 +817,8 @@ func TestCanonicalInvalidIsSkipped(t *testing.T) {
 	if len(warnings) != 1 || warnings[0].Code != materialize.WCanonicalInvalid {
 		t.Fatalf("warnings = %+v", warnings)
 	}
-	if len(entries) != 4 {
-		t.Errorf("entries = %d, want instructions, two skills and the builtin", len(entries))
+	if len(entries) != 5 {
+		t.Errorf("entries = %d, want instructions, two skills and two builtins", len(entries))
 	}
 	if _, err := m.Apply("claude", entries, &st); err != nil {
 		t.Fatal(err)

@@ -6,13 +6,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/materialize"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/ops"
 )
 
-func TestBuiltinLocalEditKept(t *testing.T) {
+func TestBuiltinEditedCopyIsRebuilt(t *testing.T) {
 	t.Parallel()
 	r := newRunnerWithHome(t, true)
-	root, _ := newAgentProject(t, r)
+	root, loom := newAgentProject(t, r)
 	if _, err := ops.AddAgent(r, ops.AgentAddOptions{Root: root, Name: "claude", URLPolicy: allowFile}); err != nil {
 		t.Fatalf("AddAgent: %v", err)
 	}
@@ -24,18 +25,15 @@ func TestBuiltinLocalEditKept(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LinkProject: %v", err)
 	}
-	found := false
 	for _, warning := range result.Warnings {
 		if warning.Code == "W_LOCAL_EDIT" {
-			found = true
+			t.Errorf("rebuilt builtin reported a local edit: %+v", warning)
 		}
 	}
-	if !found {
-		t.Errorf("warnings = %+v, want W_LOCAL_EDIT", result.Warnings)
-	}
 	data, err := os.ReadFile(target)
-	if err != nil || string(data) != "edited builtin\n" {
-		t.Errorf("edited builtin = %q %v", data, err)
+	if err != nil || string(data) == "edited builtin\n" || !strings.Contains(string(data), "Normalize imported knowledge") ||
+		!strings.Contains(string(data), materialize.LoomPath(loom)+"/knowledge/main/") {
+		t.Errorf("edited builtin was not rebuilt with the resolved loom path: %q %v", data, err)
 	}
 }
 

@@ -382,6 +382,7 @@ var es = map[string]string{
 	"warn.knowledge.skills_all":                     "el knowledge main selecciona todas las skills (\"*\"); usa una lista explícita en main para que las capas puedan segregar skills",
 	"cli.project.doctor.knowledge_shadowed":         "{kind} {name} existe en main y en el knowledge {layer}; gana la capa",
 	"cli.project.doctor.knowledge_skills_all":       "el knowledge main selecciona todas las skills (\"*\"); usa una lista explícita en main para que las capas puedan segregar skills",
+	"cli.project.doctor.materialization_stale":      "la copia generada {path} está desactualizada; ejecuta `trama project :link` para reconstruirla",
 	"help.action.knowledge.new":                     "crear una capa de conocimiento vacía",
 	"help.action.knowledge.assign":                  "asignar un repositorio a una capa (--to main lo desasigna)",
 	"help.action.knowledge.list":                    "listar las capas, sus repositorios y su tamaño",

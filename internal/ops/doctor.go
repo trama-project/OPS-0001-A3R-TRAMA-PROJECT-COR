@@ -17,6 +17,7 @@ import (
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/guard"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/knowledge"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/linkfs"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/materialize"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/mcp"
@@ -36,6 +37,7 @@ const (
 	DoctorDuplicateSkills   = "skills.duplicate"
 	DoctorBuiltinOverridden = "builtin.overridden"
 	DoctorKnowledgeShadowed = "knowledge.shadowed"
+	DoctorStaleCopy         = "materialization.stale"
 )
 
 // DoctorOptions are the inputs of project :doctor.
@@ -133,6 +135,7 @@ func Doctor(r gitx.Runner, opts DoctorOptions) (DoctorReport, error) {
 	}
 
 	report.Findings = append(report.Findings, agentFileFindings(r, root, st, manifest)...)
+	report.Findings = append(report.Findings, staleCopyFindings(root, r, st, opts)...)
 	report.Findings = append(report.Findings, knowledgeFindings(root, manifest)...)
 	report.Findings = append(report.Findings, mcpDoctorFindings(root, st, manifest, opts)...)
 
@@ -210,6 +213,92 @@ func pointerFindings(r gitx.Runner, root string, manifest format.Manifest, loomU
 				"loom": pointer.Loom,
 			}})
 		}
+	}
+	return findings
+}
+
+// staleCopyFindings reports generated file copies (commands, subagents and
+// builtins) recorded in state whose current hash differs from the content
+// Trama would generate now. project :link rebuilds them unconditionally.
+func staleCopyFindings(root string, r gitx.Runner, st format.State, opts DoctorOptions) []DoctorFinding {
+	declared, err := loadKnowledge(root)
+	if err != nil {
+		return nil
+	}
+	m := materialize.New(root, filepath.Join(root, "loom"), r)
+	if len(st.BuiltinsDisabled) > 0 {
+		m.BuiltinsDisabled = make(map[string]bool, len(st.BuiltinsDisabled))
+		for _, name := range st.BuiltinsDisabled {
+			m.BuiltinsDisabled[name] = true
+		}
+	}
+	expected := map[string]string{}
+	for _, name := range sortedAgentNames(st) {
+		d, ok := driver.Lookup(name)
+		if !ok {
+			continue
+		}
+		state := st.Agents[name]
+		type destination struct {
+			mode string
+			dest string
+			set  knowledge.Set
+		}
+		var destinations []destination
+		if state.Mode == "project" {
+			destinations = append(destinations, destination{"project", ".", knowledge.Main(declared)})
+		} else {
+			repos, err := resolveAgentReposTolerant(root, state.Repos, opts.URLPolicy)
+			if err != nil {
+				continue
+			}
+			for _, repo := range repos {
+				set, err := resolveKnowledge(root, repo, opts.URLPolicy)
+				if err != nil {
+					continue
+				}
+				destinations = append(destinations, destination{"repo", "repos/" + repo, set})
+			}
+		}
+		for _, item := range destinations {
+			entries, _, err := m.PlanLayers(d, item.mode, item.dest, item.set)
+			if err != nil {
+				continue
+			}
+			for _, entry := range entries {
+				if entry.Kind == materialize.FileKind && entry.Strategy == linkfs.Copy {
+					expected[entry.Target] = entry.Hash
+				}
+			}
+		}
+	}
+
+	owned := map[string]bool{}
+	for _, entry := range st.Materialized {
+		if entry.Strategy != materialize.StrategyMkdir {
+			owned[entry.Target] = true
+		}
+	}
+	targets := make([]string, 0, len(expected))
+	for target := range expected {
+		if owned[target] {
+			targets = append(targets, target)
+		}
+	}
+	sort.Strings(targets)
+	var findings []DoctorFinding
+	for _, target := range targets {
+		abs := filepath.Join(root, filepath.FromSlash(target))
+		info, err := os.Lstat(abs)
+		if err != nil || !info.Mode().IsRegular() || linkfs.IsLink(info) {
+			continue
+		}
+		got, err := linkfs.HashTree(abs)
+		if err != nil || got == expected[target] {
+			continue
+		}
+		findings = append(findings, DoctorFinding{Code: DoctorStaleCopy,
+			Params: map[string]string{"path": target}})
 	}
 	return findings
 }

@@ -4,6 +4,50 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 202-12-17
+
+Portable loom paths in commands, rebuilt generated copies and a generic ADR builtin.
+
+### Added
+
+- `{{loom-absolute-path}}` marker in commands, subagents and builtins (all
+  layers, adapter overrides and embedded commands): at materialization Trama
+  replaces it with the absolute path of the local `loom/` checkout using `/`
+  separators. A file without the marker is materialized as before. Repo mode and
+  project mode receive the same absolute path.
+- New embedded command `cmd-create-new-adr`, generic for any loom, with
+  `{{loom-absolute-path}}` in all its paths and `{{ask-tool}}` in its body
+  (rendered as `AskUserQuestion` for Claude Code and `question` for OpenCode).
+  It looks for the loom's ADR standard, asks with the agent's question tool
+  when none exists (format: Nygard, MADR, Y-statement or other; numbering and
+  index), then asks missing context, drafts the ADR in
+  `knowledge/main/context/decisions/` (next free `ADR####` or an amendment),
+  requests approval and updates the index. It never invents a standard.
+- `project :doctor` finding `materialization.stale` with the copy path; it
+  suggests running `project :link`.
+
+### Changed
+
+- `project :link` (and `agent :add`, `knowledge :assign/:new/:remove`,
+  `knowledge :import`, `project :migrate`, `loom :pull`) deletes and rebuilds
+  generated command, subagent and builtin copies even when the hash matches or
+  the file was edited by hand; git-tracked targets are still never overwritten,
+  and copied skills/references keep the local-edit rule.
+- `cmd-trama-normalize` (version 1.4.0) uses `{{loom-absolute-path}}` in its
+  paths instead of loom-relative routes. Both builtins are 1.4.0.
+
+### Removed
+
+- From Trama's own loom: `knowledge/main/commands/cmd-analyze-project.md` and
+  `knowledge/main/commands/cmd-create-new-adr.md` (the latter would override
+  the new builtin).
+
+### Docs
+
+- SPEC 0.7.0 (materialization, canonical marker and builtins, doctor),
+  `docs/en|es/skills-and-commands.md` (marker, ADR builtin, rebuilt copies),
+  `docs/en|es/commands.md`, this section.
+
 ## [1.3.2] - 2026-12-16
 
 Fix for the migration dead end of `loom :push`.

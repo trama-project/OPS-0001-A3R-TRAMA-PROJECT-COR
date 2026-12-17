@@ -1013,7 +1013,7 @@ func TestProjectAgentFlow(t *testing.T) {
 			i18n.T("en", "cli.project.status.edited", nil),
 			i18n.T("en", "cli.project.status.broken", nil),
 		},
-		{"claude", "3", "0", "0", "0"},
+		{"claude", "4", "0", "0", "0"},
 	})
 	if out != want || errOut != "" || code != 0 {
 		t.Errorf("status = %q/%q/%d, want %q//0", out, errOut, code, want)
@@ -1116,7 +1116,8 @@ func TestProjectDoctor(t *testing.T) {
 				i18n.T("en", "cli.project.doctor.builtin_version", nil),
 				i18n.T("en", "cli.project.doctor.builtin_state", nil),
 			},
-			{"cmd-trama-normalize", "1.3.0", i18n.T("en", "cli.project.doctor.builtin_active", nil)},
+			{"cmd-create-new-adr", "1.4.0", i18n.T("en", "cli.project.doctor.builtin_active", nil)},
+			{"cmd-trama-normalize", "1.4.0", i18n.T("en", "cli.project.doctor.builtin_active", nil)},
 		}) +
 		line(i18n.T("en", "cli.project.doctor.ok", nil))
 

@@ -382,6 +382,7 @@ var en = map[string]string{
 	"warn.knowledge.skills_all":                     "knowledge main selects every skill (\"*\"); create an explicit list in main so other layers can segregate skills",
 	"cli.project.doctor.knowledge_shadowed":         "{kind} {name} exists in main and in knowledge {layer}; the layer wins",
 	"cli.project.doctor.knowledge_skills_all":       "knowledge main selects every skill (\"*\"); use an explicit list in main so other layers can segregate skills",
+	"cli.project.doctor.materialization_stale":      "generated copy {path} is outdated; run `trama project :link` to rebuild it",
 	"help.action.knowledge.new":                     "create an empty knowledge layer",
 	"help.action.knowledge.assign":                  "assign a repository to a knowledge layer (--to main removes it)",
 	"help.action.knowledge.list":                    "list the knowledge layers, their repositories and their size",

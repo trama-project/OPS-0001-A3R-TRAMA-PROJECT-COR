@@ -85,6 +85,7 @@ func LinkProject(r gitx.Runner, opts ProjectLinkOptions) (ProjectLinkResult, err
 	}
 
 	m := materialize.New(root, filepath.Join(root, "loom"), r)
+	m.RebuildCopies = true
 	if len(st.BuiltinsDisabled) > 0 {
 		m.BuiltinsDisabled = make(map[string]bool, len(st.BuiltinsDisabled))
 		for _, name := range st.BuiltinsDisabled {
