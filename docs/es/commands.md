@@ -3,7 +3,9 @@
 Las banderas globales van antes del sujeto: `--help`, `--version`,
 `--lang <en|es>`, `--colorfull`, `--offcolor`, `--json`.
 `trama <sujeto> --help` y `trama <sujeto> :<acción> --help` muestran ayuda
-detallada.
+detallada con ejemplos. `--help` admite además los alias `-help`, `--h`, `--?`,
+`-h`, `-?`, `/h` y `/?`, y debe ser el último token (`E_CLI_HELP_TRAILING`). El
+autocompletado está documentado en [completion.md](completion.md).
 
 Los ejemplos indican el shell: **PowerShell** o **bash**.
 
@@ -88,4 +90,12 @@ Los ejemplos indican el shell: **PowerShell** o **bash**.
 
 ## config
 
-- `config :lang [<código>]` — muestra o fija el idioma de la interfaz.
+- `config :lang [<código>]` - muestra o fija el idioma de la interfaz.
+- `config :completion <shell>` - imprime por stdout el script de registro del
+  autocompletado para `powershell`, `bash`, `zsh` o `fish`.
+
+## help
+
+- `help` - lista los temas de ayuda.
+- `help :layers`, `help :mcp`, `help :completion`, `help :modes` - guías
+  breves en consola que remiten a `docs/{en,es}/`.

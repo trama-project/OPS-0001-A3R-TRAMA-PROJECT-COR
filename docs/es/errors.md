@@ -24,14 +24,15 @@ Soluciones habituales:
 - `E_CLI_FLAG_CONFLICT` — consulta la ayuda del comando y los parámetros del mensaje.
 - `E_CLI_INVALID_VALUE` — consulta la ayuda del comando y los parámetros del mensaje.
 - `E_CLI_MISSING_ACTION` — consulta la ayuda del comando y los parámetros del mensaje.
-- `E_CLI_MISSING_ARG` — consulta la ayuda del comando y los parámetros del mensaje.
+- `E_CLI_HELP_TRAILING` - a `--help` (o un alias) le siguieron más tokens (`{suggestion}`); la ayuda debe ser el último token. Salida 2.
+- `E_CLI_MISSING_ARG` - consulta la ayuda del comando y los parámetros del mensaje.
 - `E_CLI_MISSING_VALUE` — consulta la ayuda del comando y los parámetros del mensaje.
 - `E_CLI_MULTIPLE_ACTIONS` — consulta la ayuda del comando y los parámetros del mensaje.
 - `E_CLI_NOT_IMPLEMENTED` — consulta la ayuda del comando y los parámetros del mensaje.
 - `E_CLI_TOO_MANY_ARGS` — consulta la ayuda del comando y los parámetros del mensaje.
-- `E_CLI_UNKNOWN_ACTION` — consulta la ayuda del comando y los parámetros del mensaje.
-- `E_CLI_UNKNOWN_FLAG` — consulta la ayuda del comando y los parámetros del mensaje.
-- `E_CLI_UNKNOWN_SUBJECT` — consulta la ayuda del comando y los parámetros del mensaje.
+- `E_CLI_UNKNOWN_ACTION` - acción desconocida; `{suggestion}` puede apuntar a la acción válida más parecida.
+- `E_CLI_UNKNOWN_FLAG` - modificador o bandera global desconocida; un intento de ayuda mal escrito sugiere `--help` en `{suggestion}`.
+- `E_CLI_UNKNOWN_SUBJECT` - sujeto desconocido; `{suggestion}` puede apuntar al sujeto válido más parecido.
 - `E_CONFIG_INVALID_LANG` — consulta la ayuda del comando y los parámetros del mensaje.
 - `E_CONFIG_NO_DIR` — consulta la ayuda del comando y los parámetros del mensaje.
 - `E_CONFIG_UNREADABLE` — consulta la ayuda del comando y los parámetros del mensaje.

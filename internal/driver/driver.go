@@ -85,6 +85,16 @@ func Lookup(name string) (Driver, bool) {
 	return d, ok
 }
 
+// Names returns the known driver names in alphabetical order.
+func Names() []string {
+	names := make([]string, 0, len(drivers))
+	for name := range drivers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
 // RenderInstructions generates the instruction file of d for mode. destDir is
 // the absolute destination root and loomDir the absolute loom checkout.
 func RenderInstructions(d Driver, mode, destDir, loomDir string, k format.Knowledge) ([]byte, error) {

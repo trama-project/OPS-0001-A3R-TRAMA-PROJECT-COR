@@ -4,7 +4,53 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.4.0] - 202-12-17
+## [1.5.0] - unreleased
+
+Tab completion and detailed CLI help (ADR0004).
+
+### Added
+
+- Tab completion for PowerShell 5.1/7, bash, zsh and fish. `trama config
+  :completion <shell>` prints the embedded registration script on stdout; Trama
+  never edits profiles or runs a shell. The script calls the hidden `trama
+  __complete <words…>` subcommand, which answers from `grammar.Commands` and the
+  local project state (repos, skills, knowledge layers, agents, MCP servers,
+  builtins, languages) and delegates paths to the shell's native completion.
+  It never writes, uses the network, runs git or MCP servers, or reads
+  environment variable values; outside a project or with damaged state it falls
+  back to static suggestions without messages and always exits 0.
+- Value kinds (`free`, `dir`, `path`, `url`, `repo`, `skill`, `knowledge`,
+  `agent`, `mcp`, `builtin`, `lang`, `topic`) on every grammar argument and
+  modifier so completion knows what to offer.
+- `help` subject with topics: `trama help` lists them and `trama help :layers`,
+  `:mcp`, `:completion`, `:modes` show short guides that point to
+  `docs/{en,es}/`.
+- Detailed help: action help shows the long description, argument, every
+  modifier with its explanation, allowed values and default, at least two
+  examples and related commands; subject help adds one line per action and a
+  typical example.
+- Help aliases accepted in all help positions: `-help`, `--h`, `--?`, `-h`,
+  `-?`, `/h`, `/?` (never suggested or shown in help/messages).
+- `E_CLI_HELP_TRAILING` (exit 2): any token after `--help` or an alias fails
+  with the correct form as `{suggestion}`.
+- Similarity suggestions (Levenshtein ≤ 2) for unknown subjects and actions;
+  help-flag typos (`--hlep`, `/help`, `-H`, `--ayuda`, …) fail with
+  `E_CLI_UNKNOWN_FLAG` suggesting `--help`.
+- `docs/en|es/completion.md` (how to load the script in each shell and the
+  bash/zsh `-?`/`/?` globbing warning).
+
+### Changed
+
+- Help, messages and completion suggest only `--help`; subject and action are
+  validated before help.
+
+### Docs
+
+- SPEC 0.8.0 (help aliases and errors, detailed help, `help` subject, §5.3 tab
+  completion, §6.7 `config :completion`, error table and M14),
+  `docs/en|es/{commands,errors,completion}.md`, this section.
+
+## [1.4.0] - 2026-12-17
 
 Portable loom paths in commands, rebuilt generated copies and a generic ADR builtin.
 

@@ -2,7 +2,10 @@
 
 Global flags go before the subject: `--help`, `--version`, `--lang <en|es>`,
 `--colorfull`, `--offcolor`, `--json`. `trama <subject> --help` and
-`trama <subject> :<action> --help` show detailed help.
+`trama <subject> :<action> --help` show detailed help with examples. `--help`
+also accepts the aliases `-help`, `--h`, `--?`, `-h`, `-?`, `/h` and `/?`, and
+must be the last token (`E_CLI_HELP_TRAILING`). Tab completion is documented in
+[completion.md](completion.md).
 
 Examples label the shell: **PowerShell** or **bash**.
 
@@ -86,4 +89,12 @@ Examples label the shell: **PowerShell** or **bash**.
 
 ## config
 
-- `config :lang [<code>]` — show or set the interface language.
+- `config :lang [<code>]` - show or set the interface language.
+- `config :completion <shell>` - print the tab-completion registration script for
+  `powershell`, `bash`, `zsh` or `fish` on stdout.
+
+## help
+
+- `help` - list the help topics.
+- `help :layers`, `help :mcp`, `help :completion`, `help :modes` - short
+  in-console guides that point to `docs/{en,es}/`.

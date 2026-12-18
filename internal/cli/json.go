@@ -969,6 +969,18 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 				Agents: result.Agents, Entries: result.Entries}, nil, materializeWarnings(lang, result.Warnings))
 		}
 	case "config":
+		if action.Name == "completion" {
+			shell := ""
+			if action.Arg != nil {
+				shell = *action.Arg
+			}
+			script, ok := completionScript(shell)
+			if !ok {
+				return fail(failure.New(failure.CodeCLIInvalidValue, "error.cli.invalid_value",
+					map[string]string{"flag": "config :completion", "value": shell}))
+			}
+			return write(true, map[string]string{"shell": shell, "script": script}, nil, nil)
+		}
 		if action.Name != "lang" {
 			break
 		}

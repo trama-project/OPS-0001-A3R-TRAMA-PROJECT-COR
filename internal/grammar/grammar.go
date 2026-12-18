@@ -46,19 +46,49 @@ const (
 	ArgRequired
 )
 
+// ValueKind says what kind of value an argument or a free modifier takes. It
+// drives dynamic completion; enumerated values (choice, boolean) need no kind.
+type ValueKind string
+
+const (
+	ValueFree      ValueKind = "free"
+	ValueDir       ValueKind = "dir"
+	ValuePath      ValueKind = "path"
+	ValueURL       ValueKind = "url"
+	ValueRepo      ValueKind = "repo"
+	ValueSkill     ValueKind = "skill"
+	ValueKnowledge ValueKind = "knowledge"
+	ValueAgent     ValueKind = "agent"
+	ValueMCP       ValueKind = "mcp"
+	ValueBuiltin   ValueKind = "builtin"
+	ValueLang      ValueKind = "lang"
+	ValueTopic     ValueKind = "topic"
+)
+
+// Kinds lists every valid ValueKind.
+var Kinds = []ValueKind{
+	ValueFree, ValueDir, ValuePath, ValueURL, ValueRepo, ValueSkill,
+	ValueKnowledge, ValueAgent, ValueMCP, ValueBuiltin, ValueLang, ValueTopic,
+}
+
 // ModifierSpec describes one --modifier of an action.
 type ModifierSpec struct {
 	Values     []string
 	Default    string
 	HasDefault bool
 	Bool       bool
+	Kind       ValueKind
 }
 
 // ActionSpec describes one action in the command table.
 type ActionSpec struct {
 	Arg       ArgMode
+	ArgKind   ValueKind
 	Modifiers map[string]ModifierSpec
 }
+
+// HelpTopics are the subjects of the help subject, in display order.
+var HelpTopics = []string{"layers", "mcp", "completion", "modes"}
 
 // Commands is the command table: subject -> action -> specification.
 //
@@ -67,74 +97,132 @@ type ActionSpec struct {
 // process working directory.
 var Commands = map[string]map[string]ActionSpec{
 	"project": {
-		"new":      {Arg: ArgRequired, Modifiers: map[string]ModifierSpec{"loom-remote": free()}},
-		"join":     {Arg: ArgRequired, Modifiers: map[string]ModifierSpec{"from": choice("loom", "loom", "repo"), "dir": def(".")}},
+		"new":      {Arg: ArgRequired, ArgKind: ValueURL, Modifiers: map[string]ModifierSpec{"loom-remote": free(ValueURL)}},
+		"join":     {Arg: ArgRequired, ArgKind: ValueURL, Modifiers: map[string]ModifierSpec{"from": choice("loom", "loom", "repo"), "dir": def(".", ValueDir)}},
 		"link":     {Arg: ArgNone, Modifiers: map[string]ModifierSpec{"missing": choice("ask", "ask", "fetch", "abort")}},
 		"unlink":   {Arg: ArgNone},
 		"status":   {Arg: ArgNone},
 		"doctor":   {Arg: ArgNone},
 		"migrate":  {Arg: ArgNone, Modifiers: map[string]ModifierSpec{"dry-run": boolean()}},
-		"builtins": {Arg: ArgNone, Modifiers: map[string]ModifierSpec{"disable": free(), "enable": free()}},
+		"builtins": {Arg: ArgNone, Modifiers: map[string]ModifierSpec{"disable": free(ValueBuiltin), "enable": free(ValueBuiltin)}},
 	},
 	"loom": {
 		"pull":     {Arg: ArgNone},
 		"push":     {Arg: ArgNone, Modifiers: map[string]ModifierSpec{"message": free()}},
-		"relocate": {Arg: ArgRequired, Modifiers: map[string]ModifierSpec{"dry-run": boolean(), "from": free()}},
+		"relocate": {Arg: ArgRequired, ArgKind: ValueURL, Modifiers: map[string]ModifierSpec{"dry-run": boolean(), "from": free(ValueURL)}},
 	},
 	"repo": {
-		"add":      {Arg: ArgRequired, Modifiers: map[string]ModifierSpec{"name": free()}},
+		"add":      {Arg: ArgRequired, ArgKind: ValueURL, Modifiers: map[string]ModifierSpec{"name": free()}},
 		"fetch":    {Arg: ArgNone},
-		"remove":   {Arg: ArgRequired},
+		"remove":   {Arg: ArgRequired, ArgKind: ValueRepo},
 		"list":     {Arg: ArgNone},
 		"check":    {Arg: ArgNone},
-		"relocate": {Arg: ArgRequired, Modifiers: map[string]ModifierSpec{"name": free()}},
+		"relocate": {Arg: ArgRequired, ArgKind: ValueURL, Modifiers: map[string]ModifierSpec{"name": free(ValueRepo)}},
 	},
 	"agent": {
-		"add":    {Arg: ArgRequired, Modifiers: map[string]ModifierSpec{"mode": choice("repo", "repo", "project"), "repos": def("all"), "missing": choice("ask", "ask", "fetch", "abort")}},
-		"remove": {Arg: ArgRequired},
+		"add":    {Arg: ArgRequired, ArgKind: ValueAgent, Modifiers: map[string]ModifierSpec{"mode": choice("repo", "repo", "project"), "repos": def("all", ValueRepo), "missing": choice("ask", "ask", "fetch", "abort")}},
+		"remove": {Arg: ArgRequired, ArgKind: ValueAgent},
 		"list":   {Arg: ArgNone},
 	},
 	"skill": {
-		"add":     {Arg: ArgRequired, Modifiers: map[string]ModifierSpec{"from": choice("git", "git", "path"), "path": free(), "ref": free(), "knowledge": def("main")}},
-		"update":  {Arg: ArgRequired, Modifiers: map[string]ModifierSpec{"ref": free()}},
+		"add":     {Arg: ArgRequired, ArgKind: ValueFree, Modifiers: map[string]ModifierSpec{"from": choice("git", "git", "path"), "path": free(ValueDir), "ref": free(), "knowledge": def("main", ValueKnowledge)}},
+		"update":  {Arg: ArgRequired, ArgKind: ValueSkill, Modifiers: map[string]ModifierSpec{"ref": free()}},
 		"list":    {Arg: ArgNone},
-		"remove":  {Arg: ArgRequired},
-		"enable":  {Arg: ArgRequired, Modifiers: map[string]ModifierSpec{"knowledge": def("main")}},
-		"disable": {Arg: ArgRequired, Modifiers: map[string]ModifierSpec{"knowledge": def("main")}},
+		"remove":  {Arg: ArgRequired, ArgKind: ValueSkill},
+		"enable":  {Arg: ArgRequired, ArgKind: ValueSkill, Modifiers: map[string]ModifierSpec{"knowledge": def("main", ValueKnowledge)}},
+		"disable": {Arg: ArgRequired, ArgKind: ValueSkill, Modifiers: map[string]ModifierSpec{"knowledge": def("main", ValueKnowledge)}},
 	},
 	"knowledge": {
-		"import": {Arg: ArgRequired, Modifiers: map[string]ModifierSpec{
+		"import": {Arg: ArgRequired, ArgKind: ValuePath, Modifiers: map[string]ModifierSpec{
 			"from":    choice("repo", "repo", "path"),
 			"as":      choice("knowledge", "knowledge", "documents", "tools"),
 			"clean":   choice("ask", "ask", "yes", "no"),
-			"into":    def("main"),
+			"into":    def("main", ValueKnowledge),
 			"dry-run": boolean(),
 		}},
 		"imports": {Arg: ArgNone, Modifiers: map[string]ModifierSpec{"all": boolean()}},
-		"settle":  {Arg: ArgOptional, Modifiers: map[string]ModifierSpec{"all": boolean()}},
-		"new":     {Arg: ArgRequired},
-		"assign":  {Arg: ArgRequired, Modifiers: map[string]ModifierSpec{"to": free()}},
+		"settle":  {Arg: ArgOptional, ArgKind: ValueFree, Modifiers: map[string]ModifierSpec{"all": boolean()}},
+		"new":     {Arg: ArgRequired, ArgKind: ValueKnowledge},
+		"assign":  {Arg: ArgRequired, ArgKind: ValueRepo, Modifiers: map[string]ModifierSpec{"to": free(ValueKnowledge)}},
 		"list":    {Arg: ArgNone},
-		"remove":  {Arg: ArgRequired},
+		"remove":  {Arg: ArgRequired, ArgKind: ValueKnowledge},
 	},
 	"mcp": {
 		"list":    {Arg: ArgNone},
-		"disable": {Arg: ArgRequired},
-		"enable":  {Arg: ArgRequired},
+		"disable": {Arg: ArgRequired, ArgKind: ValueMCP},
+		"enable":  {Arg: ArgRequired, ArgKind: ValueMCP},
 	},
 	"config": {
-		"lang": {Arg: ArgOptional},
+		"lang":       {Arg: ArgOptional, ArgKind: ValueLang},
+		"completion": {Arg: ArgRequired, ArgKind: ValueFree},
 	},
 }
 
 // free returns a modifier without a default and without enumerated values.
-func free() ModifierSpec {
-	return ModifierSpec{}
+func free(kind ...ValueKind) ModifierSpec {
+	value := ModifierSpec{Kind: ValueFree}
+	if len(kind) > 0 {
+		value.Kind = kind[0]
+	}
+	return value
 }
 
+// SubjectOrder, ActionOrder and ModifierOrder preserve the stable display order
+// of the command table (maps in Go have no order); completion and help use them.
+var SubjectOrder = []string{
+	"project", "loom", "repo", "agent", "skill", "knowledge", "mcp", "config", "help",
+}
+
+var ActionOrder = map[string][]string{
+	"project":   {"new", "join", "link", "unlink", "status", "doctor", "migrate", "builtins"},
+	"loom":      {"pull", "push", "relocate"},
+	"repo":      {"add", "fetch", "remove", "list", "check", "relocate"},
+	"agent":     {"add", "remove", "list"},
+	"skill":     {"add", "update", "list", "remove", "enable", "disable"},
+	"knowledge": {"import", "imports", "settle", "new", "assign", "list", "remove"},
+	"mcp":       {"list", "disable", "enable"},
+	"config":    {"lang", "completion"},
+	"help":      {"layers", "mcp", "completion", "modes"},
+}
+
+var ModifierOrder = map[string][]string{
+	"project.new":       {"loom-remote"},
+	"project.join":      {"from", "dir"},
+	"project.link":      {"missing"},
+	"project.migrate":   {"dry-run"},
+	"project.builtins":  {"disable", "enable"},
+	"loom.push":         {"message"},
+	"loom.relocate":     {"dry-run", "from"},
+	"repo.add":          {"name"},
+	"repo.relocate":     {"name"},
+	"agent.add":         {"mode", "repos", "missing"},
+	"skill.add":         {"from", "path", "ref", "knowledge"},
+	"skill.update":      {"ref"},
+	"skill.enable":      {"knowledge"},
+	"skill.disable":     {"knowledge"},
+	"knowledge.import":  {"from", "as", "clean", "into", "dry-run"},
+	"knowledge.imports": {"all"},
+	"knowledge.settle":  {"all"},
+	"knowledge.assign":  {"to"},
+}
+
+func init() {
+	actions := make(map[string]ActionSpec, len(HelpTopics))
+	for _, topic := range HelpTopics {
+		actions[topic] = ActionSpec{Arg: ArgNone}
+	}
+	Commands["help"] = actions
+}
+
+// IsHelpToken reports whether token is an accepted spelling of the help flag.
+func IsHelpToken(token string) bool { return helpTokens[token] }
+
 // def returns a free modifier with a default value.
-func def(value string) ModifierSpec {
-	return ModifierSpec{Default: value, HasDefault: true}
+func def(value string, kind ...ValueKind) ModifierSpec {
+	mod := free(kind...)
+	mod.Default = value
+	mod.HasDefault = true
+	return mod
 }
 
 // choice returns an enumerated modifier with a default value.
@@ -172,11 +260,19 @@ func Parse(args []string) (Invocation, error) {
 	var inv Invocation
 
 	i := 0
-	for i < len(args) && strings.HasPrefix(args[i], "-") {
-		switch arg := args[i]; {
-		case arg == "--help":
+	for i < len(args) {
+		arg := args[i]
+		if isHelpToken(arg) {
+			if i != len(args)-1 {
+				return inv, helpTrailingError(args[:i], args[i+1:], "", "")
+			}
 			inv.Global.Help = true
-			i++
+			return inv, nil
+		}
+		if !strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "/") {
+			break
+		}
+		switch {
 		case arg == "--version":
 			inv.Global.Version = true
 			i++
@@ -203,6 +299,9 @@ func Parse(args []string) (Invocation, error) {
 			inv.Global.Lang = value
 			i++
 		default:
+			if looksLikeHelp(arg) {
+				return inv, unknownHelpFlag(arg)
+			}
 			return inv, unknownFlag(arg)
 		}
 	}
@@ -216,16 +315,27 @@ func Parse(args []string) (Invocation, error) {
 	}
 
 	inv.Subject = args[i]
-	i++
-
-	if i < len(args) && args[i] == "--help" {
-		inv.Global.Help = true
-		return inv, nil
-	}
-
 	actions, ok := Commands[inv.Subject]
 	if !ok {
 		return inv, unknownSubject(inv.Subject)
+	}
+	i++
+
+	if i < len(args) {
+		token := args[i]
+		if isHelpToken(token) {
+			if i != len(args)-1 {
+				return inv, helpTrailingError(args[:i], args[i+1:], inv.Subject, "")
+			}
+			inv.Global.Help = true
+			return inv, nil
+		}
+		if looksLikeHelp(token) {
+			return inv, unknownHelpFlag(token)
+		}
+	}
+	if inv.Subject == "help" && i >= len(args) {
+		return inv, nil
 	}
 
 	if i >= len(args) || !strings.HasPrefix(args[i], ":") {
@@ -241,7 +351,7 @@ func Parse(args []string) (Invocation, error) {
 		name := token[1:]
 		spec, ok := actions[name]
 		if !ok {
-			return inv, unknownAction(token)
+			return inv, unknownAction(token, actions)
 		}
 
 		action := Action{
@@ -258,10 +368,16 @@ func Parse(args []string) (Invocation, error) {
 				break
 			}
 
-			if token == "--help" {
+			if isHelpToken(token) {
+				if i != len(args)-1 {
+					return inv, helpTrailingError(args[:i], args[i+1:], inv.Subject, name)
+				}
 				inv.Global.Help = true
 				inv.Actions = append(inv.Actions, action)
 				return inv, nil
+			}
+			if looksLikeHelp(token) {
+				return inv, unknownHelpFlag(token)
 			}
 
 			if token == "--" {
@@ -320,6 +436,10 @@ func Parse(args []string) (Invocation, error) {
 				continue
 			}
 
+			if strings.HasPrefix(token, "-") {
+				return inv, unknownFlag(token)
+			}
+
 			if action.Arg != nil || spec.Arg == ArgNone {
 				return inv, tooManyArgs()
 			}
@@ -342,6 +462,118 @@ func Parse(args []string) (Invocation, error) {
 	}
 
 	return inv, nil
+}
+
+// helpTokens are the accepted spellings of the help flag. They exist only for
+// help and are never suggested; help and messages always show --help.
+var helpTokens = map[string]bool{
+	"--help": true, "-help": true, "--h": true, "--?": true,
+	"-h": true, "-?": true, "/h": true, "/?": true,
+}
+
+func isHelpToken(token string) bool { return helpTokens[token] }
+
+// looksLikeHelp reports a token that tries to be a help flag but is not one of
+// the valid spellings: a small edit distance to help/h, "/" plus text close to
+// help/h/?, -H or --ayuda. Paths such as /home/x or /ayuda are arguments.
+func looksLikeHelp(token string) bool {
+	if token == "" || isHelpToken(token) {
+		return false
+	}
+	if strings.HasPrefix(token, "/") {
+		rest := strings.TrimPrefix(token, "/")
+		if rest == "" || strings.Contains(rest, "/") {
+			return false
+		}
+		lower := strings.ToLower(rest)
+		return levenshtein(lower, "help") <= 2 || levenshtein(lower, "h") <= 2 || levenshtein(lower, "?") <= 2
+	}
+	base := ""
+	switch {
+	case strings.HasPrefix(token, "--"):
+		base = token[2:]
+	case strings.HasPrefix(token, "-"):
+		base = token[1:]
+	default:
+		return false
+	}
+	if base == "" {
+		return false
+	}
+	lower := strings.ToLower(base)
+	if lower == "h" || lower == "ayuda" {
+		return true
+	}
+	return levenshtein(lower, "help") <= 2
+}
+
+// helpTrailingError builds E_CLI_HELP_TRAILING with the closest valid form:
+// trailing subject or :action tokens are moved before --help.
+func helpTrailingError(before, trailing []string, subject, action string) *failure.Error {
+	tokens := append([]string(nil), before...)
+	if subject == "" && len(trailing) > 0 && isSubject(trailing[0]) {
+		subject = trailing[0]
+		tokens = append(tokens, trailing[0])
+		trailing = trailing[1:]
+	}
+	if subject != "" && action == "" && len(trailing) > 0 && strings.HasPrefix(trailing[0], ":") {
+		name := trailing[0][1:]
+		if _, ok := Commands[subject][name]; ok {
+			tokens = append(tokens, trailing[0])
+		}
+	}
+	suggestion := "trama"
+	if len(tokens) > 0 {
+		suggestion += " " + strings.Join(tokens, " ")
+	}
+	suggestion += " --help"
+	return failure.New(failure.CodeCLIHelpTrailing, "error.cli.help_trailing",
+		map[string]string{"suggestion": suggestion})
+}
+
+func levenshtein(a, b string) int {
+	ra, rb := []rune(a), []rune(b)
+	prev := make([]int, len(rb)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(ra); i++ {
+		cur := make([]int, len(rb)+1)
+		cur[0] = i
+		for j := 1; j <= len(rb); j++ {
+			cost := 1
+			if ra[i-1] == rb[j-1] {
+				cost = 0
+			}
+			cur[j] = minInt(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+		}
+		prev = cur
+	}
+	return prev[len(rb)]
+}
+
+func minInt(values ...int) int {
+	best := values[0]
+	for _, value := range values[1:] {
+		if value < best {
+			best = value
+		}
+	}
+	return best
+}
+
+// closest returns the single candidate within edit distance 2, if any.
+func closest(input string, candidates []string) string {
+	found := ""
+	for _, candidate := range candidates {
+		if levenshtein(strings.ToLower(input), strings.ToLower(candidate)) <= 2 {
+			if found != "" {
+				return ""
+			}
+			found = candidate
+		}
+	}
+	return found
 }
 
 // splitFlag splits "--name=value" into its name and value. The boolean reports
@@ -375,6 +607,14 @@ func allowed(values []string, value string) bool {
 }
 
 func unknownSubject(subject string) *failure.Error {
+	names := make([]string, 0, len(Commands))
+	for name := range Commands {
+		names = append(names, name)
+	}
+	if suggestion := closest(subject, names); suggestion != "" {
+		return failure.New(failure.CodeCLIUnknownSubject, "error.cli.unknown_subject_suggestion",
+			map[string]string{"subject": subject, "suggestion": suggestion})
+	}
 	return failure.New(failure.CodeCLIUnknownSubject, "error.cli.unknown_subject",
 		map[string]string{"subject": subject})
 }
@@ -384,7 +624,15 @@ func missingAction(subject string) *failure.Error {
 		map[string]string{"subject": subject})
 }
 
-func unknownAction(token string) *failure.Error {
+func unknownAction(token string, actions map[string]ActionSpec) *failure.Error {
+	names := make([]string, 0, len(actions))
+	for name := range actions {
+		names = append(names, ":"+name)
+	}
+	if suggestion := closest(token, names); suggestion != "" {
+		return failure.New(failure.CodeCLIUnknownAction, "error.cli.unknown_action_suggestion",
+			map[string]string{"action": token, "suggestion": suggestion})
+	}
 	return failure.New(failure.CodeCLIUnknownAction, "error.cli.unknown_action",
 		map[string]string{"action": token})
 }
@@ -392,6 +640,11 @@ func unknownAction(token string) *failure.Error {
 func unknownFlag(flag string) *failure.Error {
 	return failure.New(failure.CodeCLIUnknownFlag, "error.cli.unknown_flag",
 		map[string]string{"flag": flag})
+}
+
+func unknownHelpFlag(flag string) *failure.Error {
+	return failure.New(failure.CodeCLIUnknownFlag, "error.cli.unknown_flag_help",
+		map[string]string{"flag": flag, "suggestion": "--help"})
 }
 
 func missingValue(flag string) *failure.Error {

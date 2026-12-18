@@ -24,14 +24,15 @@ Common fixes:
 - `E_CLI_FLAG_CONFLICT` — see the command help and the message parameters.
 - `E_CLI_INVALID_VALUE` — see the command help and the message parameters.
 - `E_CLI_MISSING_ACTION` — see the command help and the message parameters.
+- `E_CLI_HELP_TRAILING` — `--help` (or an alias) was followed by more tokens (`{suggestion}`); help must be the last token. Exit 2.
 - `E_CLI_MISSING_ARG` — see the command help and the message parameters.
 - `E_CLI_MISSING_VALUE` — see the command help and the message parameters.
 - `E_CLI_MULTIPLE_ACTIONS` — see the command help and the message parameters.
 - `E_CLI_NOT_IMPLEMENTED` — see the command help and the message parameters.
 - `E_CLI_TOO_MANY_ARGS` — see the command help and the message parameters.
-- `E_CLI_UNKNOWN_ACTION` — see the command help and the message parameters.
-- `E_CLI_UNKNOWN_FLAG` — see the command help and the message parameters.
-- `E_CLI_UNKNOWN_SUBJECT` — see the command help and the message parameters.
+- `E_CLI_UNKNOWN_ACTION` — unknown action; `{suggestion}` may point to the closest valid action.
+- `E_CLI_UNKNOWN_FLAG` — unknown modifier or global flag; a help-flag typo suggests `--help` in `{suggestion}`.
+- `E_CLI_UNKNOWN_SUBJECT` — unknown subject; `{suggestion}` may point to the closest valid subject.
 - `E_CONFIG_INVALID_LANG` — see the command help and the message parameters.
 - `E_CONFIG_NO_DIR` — see the command help and the message parameters.
 - `E_CONFIG_UNREADABLE` — see the command help and the message parameters.

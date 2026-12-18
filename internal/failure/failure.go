@@ -20,6 +20,7 @@ const (
 	CodeCLIDuplicateFlag   = "E_CLI_DUPLICATE_FLAG"
 	CodeCLIInvalidValue    = "E_CLI_INVALID_VALUE"
 	CodeCLIFlagConflict    = "E_CLI_FLAG_CONFLICT"
+	CodeCLIHelpTrailing    = "E_CLI_HELP_TRAILING"
 	CodeCLINotImplemented  = "E_CLI_NOT_IMPLEMENTED"
 	CodeURLInvalid         = "E_URL_INVALID"
 	CodeURLScheme          = "E_URL_SCHEME"

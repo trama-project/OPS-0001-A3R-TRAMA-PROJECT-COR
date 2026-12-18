@@ -4,7 +4,10 @@
 // and passes it in, so the package keeps no mutable global state.
 package i18n
 
-import "strings"
+import (
+	"sort"
+	"strings"
+)
 
 // DefaultLang is used when neither the flag nor the environment names a
 // supported language.
@@ -28,6 +31,16 @@ func T(lang, key string, params map[string]string) string {
 func Supported(lang string) bool {
 	_, ok := dictionaries[lang]
 	return ok
+}
+
+// Languages returns the supported language codes in alphabetical order.
+func Languages() []string {
+	langs := make([]string, 0, len(dictionaries))
+	for lang := range dictionaries {
+		langs = append(langs, lang)
+	}
+	sort.Strings(langs)
+	return langs
 }
 
 // ResolveLang returns the first supported language among flag and env, in that

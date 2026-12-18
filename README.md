@@ -57,6 +57,7 @@ trama agent :add --mode project claude
 - [Getting started](docs/en/getting-started.md)
 - [Concepts](docs/en/concepts.md)
 - [Commands](docs/en/commands.md)
+- [Tab completion and help](docs/en/completion.md)
 - [MCP servers](docs/en/mcp.md)
 - [JSON output](docs/en/json.md)
 - [Errors and warnings](docs/en/errors.md)

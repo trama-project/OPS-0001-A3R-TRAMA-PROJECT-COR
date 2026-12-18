@@ -44,6 +44,9 @@ func Run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 // runWithPolicy is Run with an explicit URL policy. Tests use it to allow
 // local file remotes; production calls Run, which rejects them.
 func runWithPolicy(args []string, env func(string) string, stdout, stderr io.Writer, policy urlnorm.Policy) int {
+	if len(args) > 0 && args[0] == "__complete" {
+		return runComplete(args[1:], env, stdout)
+	}
 	inv, parseErr := grammar.Parse(args)
 	flagLang := inv.Global.Lang
 	envLang := env("TRAMA_LANG")
@@ -92,6 +95,13 @@ func runWithPolicy(args []string, env func(string) string, stdout, stderr io.Wri
 		return 0
 	}
 
+	if inv.Subject == "help" {
+		writeHelp(p, lang, inv)
+		return 0
+	}
+	if inv.Subject == "config" && inv.Actions[0].Name == "completion" {
+		return runConfigCompletion(inv.Actions[0], lang, p)
+	}
 	if inv.Subject == "config" && inv.Actions[0].Name == "lang" {
 		return runConfigLang(inv.Actions[0], dir, dirErr, loadErr, configPath, cfg, lang, origin, p)
 	}
@@ -2028,6 +2038,7 @@ func exitCode(err *failure.Error) int {
 		failure.CodeCLIDuplicateFlag,
 		failure.CodeCLIInvalidValue,
 		failure.CodeCLIFlagConflict,
+		failure.CodeCLIHelpTrailing,
 		failure.CodeConfigInvalidLang,
 		failure.CodeProjectInvalidName,
 		failure.CodeRepoInvalidName:

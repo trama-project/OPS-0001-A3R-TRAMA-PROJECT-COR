@@ -57,6 +57,7 @@ trama agent :add --mode project claude
 - [Primeros pasos](docs/es/getting-started.md)
 - [Conceptos](docs/es/concepts.md)
 - [Comandos](docs/es/commands.md)
+- [Autocompletado y ayuda](docs/es/completion.md)
 - [Servidores MCP](docs/es/mcp.md)
 - [Salida JSON](docs/es/json.md)
 - [Errores y avisos](docs/es/errors.md)

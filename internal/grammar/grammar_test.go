@@ -555,7 +555,8 @@ func TestCommandsCoverSpec(t *testing.T) {
 		"skill":     {"add", "update", "list", "remove", "enable", "disable"},
 		"knowledge": {"import", "imports", "settle", "new", "assign", "list", "remove"},
 		"mcp":       {"list", "disable", "enable"},
-		"config":    {"lang"},
+		"config":    {"lang", "completion"},
+		"help":      {"layers", "mcp", "completion", "modes"},
 	}
 
 	if len(Commands) != len(want) {
