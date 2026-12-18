@@ -6,19 +6,28 @@ languages. Paths use the native completion of your shell.
 
 ## Load completion in your shell
 
-The registration scripts are embedded in the binary; Trama prints them but never
-edits your profile. Add the line for your shell once and open a new terminal.
+Installing Trama does not enable completion: the installer only puts `trama` on
+`PATH`. The registration scripts are embedded in the binary; Trama prints them
+but never edits your profile. Add the line for your shell once and open a new
+terminal.
 
 ### PowerShell (5.1 and 7)
 
-Add to your profile (`notepad $PROFILE`, or create the folder if it does not
-exist):
+Add to your profile (`notepad $PROFILE`). If the folder containing `$PROFILE`
+does not exist, create it first:
+
+```powershell
+New-Item -ItemType Directory -Force -Path (Split-Path $PROFILE)
+notepad $PROFILE
+```
+
+To load completion only in the current session:
 
 ```powershell
 trama config :completion powershell | Out-String | Invoke-Expression
 ```
 
-To load it automatically, put that same line in `$PROFILE` (or run
+To keep it, put that same line in `$PROFILE` (or run
 `trama config :completion powershell | Out-File -Append -Encoding utf8 $PROFILE`).
 
 ### bash
@@ -27,7 +36,8 @@ To load it automatically, put that same line in `$PROFILE` (or run
 eval "$(trama config :completion bash)"
 ```
 
-Add that line to `~/.bashrc` (Linux) or `~/.bash_profile` (macOS) to keep it.
+Add that line to `~/.bashrc` (Linux) or `~/.bash_profile` (macOS) to keep it. If
+the file does not exist, `touch ~/.bashrc` (or `~/.bash_profile`) creates it.
 
 ### zsh
 
@@ -35,7 +45,8 @@ Add that line to `~/.bashrc` (Linux) or `~/.bash_profile` (macOS) to keep it.
 eval "$(trama config :completion zsh)"
 ```
 
-Add that line to `~/.zshrc`. The script uses `compdef` and `_describe`.
+Add that line to `~/.zshrc`; if the file does not exist, `touch ~/.zshrc` creates
+it. The script uses `compdef` and `_describe`.
 
 ### fish
 
@@ -43,7 +54,9 @@ Add that line to `~/.zshrc`. The script uses `compdef` and `_describe`.
 trama config :completion fish | source
 ```
 
-Add that line to `~/.config/fish/config.fish`.
+Add that line to `~/.config/fish/config.fish`. If the folder is missing, create
+it with `mkdir -p ~/.config/fish` (and create `config.fish` if it does not
+exist).
 
 ## How it works
 
@@ -65,6 +78,15 @@ state it still completes the static commands without messages.
   native file or folder completion.
 - Nothing is offered for URLs or free text, after the positional argument, or
   after `--help` or any help alias.
+
+## Windows PowerShell 5.1 limitations
+
+After the fix, these behaviors remain specific to Windows PowerShell 5.1:
+
+- With only `-` or `--` typed, no suggestions appeared, even with the fix. With
+  one more character (`--m`) they do appear.
+- When Trama has nothing to offer, PowerShell shows paths from the current
+  directory instead of an empty list.
 
 ## Help aliases and shell expansion
 

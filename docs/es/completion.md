@@ -6,18 +6,28 @@ tu proyecto. Las rutas usan el completado nativo de tu shell.
 
 ## Cargar el autocompletado en tu shell
 
-Los scripts de registro van embebidos en el binario; Trama los imprime pero nunca
-edita tu perfil. Agrega la línea de tu shell una vez y abre una terminal nueva.
+Instalar Trama no activa el autocompletado: el instalador solo deja `trama` en el
+`PATH`. Los scripts de registro van embebidos en el binario; Trama los imprime
+pero nunca edita tu perfil. Agrega la línea de tu shell una vez y abre una
+terminal nueva.
 
 ### PowerShell (5.1 y 7)
 
-Agrega a tu perfil (`notepad $PROFILE`, o crea la carpeta si no existe):
+Agrega a tu perfil (`notepad $PROFILE`). Si la carpeta que contiene `$PROFILE`
+no existe, créala primero:
+
+```powershell
+New-Item -ItemType Directory -Force -Path (Split-Path $PROFILE)
+notepad $PROFILE
+```
+
+Para cargar el autocompletado solo en la sesión actual:
 
 ```powershell
 trama config :completion powershell | Out-String | Invoke-Expression
 ```
 
-Para cargarlo automáticamente, pon esa misma línea en `$PROFILE` (o ejecuta
+Para conservarlo, pon esa misma línea en `$PROFILE` (o ejecuta
 `trama config :completion powershell | Out-File -Append -Encoding utf8 $PROFILE`).
 
 ### bash
@@ -27,7 +37,8 @@ eval "$(trama config :completion bash)"
 ```
 
 Agrega esa línea a `~/.bashrc` (Linux) o `~/.bash_profile` (macOS) para
-conservarlo.
+conservarlo. Si el archivo no existe, `touch ~/.bashrc` (o `~/.bash_profile`) lo
+crea.
 
 ### zsh
 
@@ -35,7 +46,8 @@ conservarlo.
 eval "$(trama config :completion zsh)"
 ```
 
-Agrega esa línea a `~/.zshrc`. El script usa `compdef` y `_describe`.
+Agrega esa línea a `~/.zshrc`; si el archivo no existe, `touch ~/.zshrc` lo crea.
+El script usa `compdef` y `_describe`.
 
 ### fish
 
@@ -43,7 +55,8 @@ Agrega esa línea a `~/.zshrc`. El script usa `compdef` y `_describe`.
 trama config :completion fish | source
 ```
 
-Agrega esa línea a `~/.config/fish/config.fish`.
+Agrega esa línea a `~/.config/fish/config.fish`. Si falta la carpeta, créala con
+`mkdir -p ~/.config/fish` (y crea `config.fish` si no existe).
 
 ## Cómo funciona
 
@@ -66,6 +79,16 @@ comandos estáticos sin mensajes.
   nativo de archivos o carpetas del shell.
 - No se ofrece nada para URL o texto libre, tras el argumento posicional ni tras
   `--help` o cualquier alias de ayuda.
+
+## Límites de Windows PowerShell 5.1
+
+Con la corrección quedan estos comportamientos propios de Windows PowerShell
+5.1:
+
+- Con solo `-` o `--` escritos no aparecen sugerencias, ni siquiera con la
+  corrección. Con una letra más (`--m`) sí aparecen.
+- Si Trama no tiene nada que ofrecer, PowerShell muestra rutas del directorio
+  actual en lugar de una lista vacía.
 
 ## Alias de ayuda y expansión del shell
 

@@ -27,7 +27,7 @@ func TestCompletionScriptsPerShell(t *testing.T) {
 		if strings.TrimSpace(script) == "" {
 			t.Errorf("%s script is empty", shell)
 		}
-		for _, needle := range append([]string{":files", ":dirs", ":none"}, checks[shell]...) {
+		for _, needle := range append([]string{":files", ":dirs"}, checks[shell]...) {
 			if !strings.Contains(script, needle) {
 				t.Errorf("%s script does not contain %q", shell, needle)
 			}

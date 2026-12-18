@@ -1,9 +1,9 @@
 #compdef trama
 _trama_complete() {
     local -a args raw entries
-    args=("${words[2,CURRENT]}")
+    args=("${(@)words[2,CURRENT]}")
     local output directive
-    output="$(trama __complete "${args[@]}" 2>/dev/null)"
+    output="$(trama __complete "${(@)args}" 2>/dev/null)"
     [[ -z "$output" ]] && return 1
     directive="${output##*$'\n'}"
     case "$directive" in
@@ -24,6 +24,7 @@ _trama_complete() {
         local line="${raw[$i]}"
         local value="${line%%$'\t'*}"
         local desc="${line#*$'\t'}"
+        value="${value//:/\\:}"
         entries+=("${value}:${desc}")
     done
     if (( ${#entries[@]} > 0 )); then

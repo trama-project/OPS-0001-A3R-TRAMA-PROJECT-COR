@@ -4,6 +4,48 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.2] - unreleased
+
+Fixes tab completion in PowerShell 5.1/7, bash, zsh and fish.
+
+### Fixed
+
+- PowerShell: `:none` no longer discards all suggestions, and the empty current
+  word is preserved when Windows PowerShell 5.1 (or Legacy native argument
+  passing) drops empty arguments, so `trama loom ` suggests actions and
+  `trama loom :pu` suggests matching actions.
+- bash: logical words are rebuilt from the line up to the cursor so `:` word
+  breaks (`loom :pu`) reach `__complete` intact, and the prefix already present
+  after `:` is trimmed from `COMPREPLY`; works without `bash-completion`. When
+  the current `COMP_WORDS` entry is only `:`, `COMPREPLY` carries the suffix
+  (`pull`, `push`, `relocate`) filtered with an empty prefix, so readline no
+  longer inserts a second `:` (`trama loom ::`).
+- zsh: each word is passed separately to `__complete`, and `:` in suggested
+  values is escaped for `_describe`.
+- fish: `:none` no longer returns early and hides the suggestion lines.
+
+### Tests
+
+- New behavior tests load each embedded script in its shell (PowerShell via
+  `TabExpansion2` with a temporary compiled binary; bash, zsh and fish through
+  their completion machinery) and skip a shell that is not installed or is on
+  `PATH` but cannot run a trivial command (for example `bash.exe` from Windows
+  without a WSL distribution); a failing completion script still fails. Cases:
+  `trama `, `trama lo`, `trama loom `, `trama loom :pu`, `trama loom :`,
+  `trama loom :push `, `trama loom :push --m`, `trama config :completion `,
+  `trama --lang ` and `trama skill :add --path `. In bash the `trama loom :`
+  case uses `COMP_WORDS = trama loom ':'` and expects `pull push relocate`. The
+  fish test wrapper passes `$argv` unquoted so arguments stay separate. The
+  tests failed with the 1.5.1 scripts (and the `trama loom :` case failed with
+  the first bash fix) and pass with the fixed ones in Windows PowerShell 5.1
+  and bash.
+
+### Docs
+
+- `docs/en|es/completion.md`: installing Trama does not enable completion, how
+  to create the profile folder when missing, and remaining Windows PowerShell
+  5.1 limits. SPEC 0.8.2 clarifies that `:none` means no path delegation.
+
 ## [1.5.1] - 2026-12-18
 
 One 100 MB per-file limit shared by import and `loom :push`.

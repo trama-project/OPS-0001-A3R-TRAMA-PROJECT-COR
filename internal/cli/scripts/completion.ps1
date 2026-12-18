@@ -12,11 +12,26 @@ Register-ArgumentCompleter -Native -CommandName trama -ScriptBlock {
     } elseif ($words.Count -eq 0 -or $words[-1] -ne $wordToComplete) {
         $words += $wordToComplete
     }
-    $lines = @(& trama __complete @words 2>$null)
+    # Windows PowerShell 5.1 and the Legacy native passing mode drop empty
+    # arguments; a literal "" keeps the empty current word intact.
+    $emptyArgument = '""'
+    if ($PSVersionTable.PSVersion -ge [version]'7.3' -and $PSNativeCommandArgumentPassing -ne 'Legacy') {
+        $emptyArgument = ''
+    }
+    $callWords = @()
+    foreach ($word in $words) {
+        if ($word -eq '') {
+            $callWords += $emptyArgument
+        } else {
+            $callWords += $word
+        }
+    }
+    $lines = @(& trama __complete @callWords 2>$null)
     if ($lines.Count -lt 1) { return }
     $directive = $lines[$lines.Count - 1]
-    if ($directive -eq ':files' -or $directive -eq ':dirs' -or $directive -eq ':none') {
-        # Native filesystem completion completes paths in PowerShell; :none means no suggestions.
+    if ($directive -eq ':files' -or $directive -eq ':dirs') {
+        # Native filesystem completion completes paths in PowerShell. :none
+        # means no path delegation; it does not hide the suggestion lines.
         return
     }
     for ($i = 0; $i -lt $lines.Count - 1; $i++) {

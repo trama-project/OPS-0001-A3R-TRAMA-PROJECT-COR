@@ -18,9 +18,6 @@ function __trama_complete
         __fish_complete_directories "$current"
         return
     end
-    if test "$directive" = ":none"
-        return
-    end
     if test (count $output) -gt 1
         for line in $output[1..-2]
             set -l parts (string split -m1 \t -- $line)
