@@ -4,6 +4,27 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.1] - unreleased
+
+Fixes the misplaced global `--json` flag in examples and lets boolean modifiers
+take their value as a separate token.
+
+### Fixed
+
+- `--json` is a global flag and goes before the subject. Help examples
+  (`help_en.go`, `help_es.go`), `cmd-trama-normalize`, troubleshooting docs and
+  the bug report issue template now put `--json` before the subject; help
+  examples also put modifiers before the positional argument. Tests parse all
+  help examples against the grammar and reject global flags after the subject
+  in builtins, docs, READMEs and issue templates.
+- Boolean modifiers accept three forms: `--flag`, `--flag=true|false` and
+  `--flag true|false`. The next token is consumed only when it is exactly
+  `true` or `false`; any other token keeps its previous meaning. A positional
+  argument literally named `true` or `false` right after a bare boolean can be
+  passed as `--flag -- true` or `--flag=true true`. Help shows
+  `--flag [true|false]`; completion offers `true`/`false` after a bare boolean
+  and does not count them as the positional argument.
+
 ## [1.6.0] - 2026-12-18
 
 Installers can enable tab completion with consent (ADR0004 [V2], SPEC 0.9.0).

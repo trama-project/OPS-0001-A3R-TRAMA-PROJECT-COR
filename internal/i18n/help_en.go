@@ -17,7 +17,7 @@ var helpEn = map[string]string{
 	"help.label.arg":          "<arg>",
 	"help.label.optional_arg": "[<arg>]",
 	"help.modifier.value":     "<value>",
-	"help.modifier.bool":      "<true|false>",
+	"help.modifier.bool":      "[true|false]",
 	"help.modifier.values":    "<{values}>",
 	"help.modifier.default":   "(default: {value})",
 
@@ -64,7 +64,7 @@ var helpEn = map[string]string{
 	"help.arg.project.join":      "URL of the loom (or of a code repository when --from repo is used).",
 	"help.mod.project.join.from": "Source to clone: the loom itself or a code repository whose Trama pointer names the loom.",
 	"help.mod.project.join.dir":  "Parent folder where the project folder is created; the folder name comes from loom.json.",
-	"help.examples.project.join": "trama project :join https://github.com/x/loom --dir .\ntrama project :join --from repo https://github.com/x/api --dir C:/work",
+	"help.examples.project.join": "trama project :join --dir . https://github.com/x/loom\ntrama project :join --from repo --dir C:/work https://github.com/x/api",
 	"help.related.project.join":  "project :new, repo :fetch, agent :add",
 
 	"help.long.project.link":        "Re-materialize every active agent from the local loom, rebuild generated command, subagent and builtin copies unconditionally, and prune stale materializations that Trama owns.",
@@ -77,11 +77,11 @@ var helpEn = map[string]string{
 	"help.related.project.unlink":  "project :link, agent :remove",
 
 	"help.long.project.status":     "Show the offline status of the loom, the repositories and each active agent's materializations.",
-	"help.examples.project.status": "trama project :status\ntrama project :status --json",
+	"help.examples.project.status": "trama project :status\ntrama --json project :status",
 	"help.related.project.status":  "project :doctor, repo :list",
 
 	"help.long.project.doctor":     "Run project diagnostics: link capability, pointers, agent versions, embedded commands, unexpected files, pending migrations and stale generated copies.",
-	"help.examples.project.doctor": "trama project :doctor\ntrama project :doctor --json",
+	"help.examples.project.doctor": "trama project :doctor\ntrama --json project :doctor",
 	"help.related.project.doctor":  "project :status, project :migrate, project :builtins",
 
 	"help.long.project.migrate":        "Back up the project files and apply pending format migrations to state, manifest, knowledge, MCP definitions and pointers, then re-materialize. Requires a clean loom that is not behind origin.",
@@ -96,7 +96,7 @@ var helpEn = map[string]string{
 	"help.related.project.builtins":     "project :link, project :doctor",
 
 	"help.long.loom.pull":     "Fast-forward the local loom from origin after checking the remote formats, then re-materialize the active agents. Never clones new repositories or discards clones of removed ones.",
-	"help.examples.loom.pull": "trama loom :pull\ntrama loom :pull --json",
+	"help.examples.loom.pull": "trama loom :pull\ntrama --json loom :pull",
 	"help.related.loom.pull":  "loom :push, repo :fetch, project :status",
 
 	"help.long.loom.push":        "Commit the loom changes with the template message (or --message) after the secret check and push the current branch without force. Pending migrations are shown as a warning, not an error.",
@@ -118,20 +118,20 @@ var helpEn = map[string]string{
 	"help.related.repo.add":  "repo :fetch, repo :remove, repo :list",
 
 	"help.long.repo.fetch":     "Clone the manifest repositories whose local clone is missing. A failing clone does not stop the others.",
-	"help.examples.repo.fetch": "trama repo :fetch\ntrama repo :fetch --json",
+	"help.examples.repo.fetch": "trama repo :fetch\ntrama --json repo :fetch",
 	"help.related.repo.fetch":  "repo :add, repo :list, project :join",
 
 	"help.long.repo.remove":     "Remove the repository pointer with a scoped commit and drop the entry from loom.json. The clone is never deleted.",
 	"help.arg.repo.remove":      "Name of the repository to remove from the manifest.",
-	"help.examples.repo.remove": "trama repo :remove api\ntrama repo :remove --json api",
+	"help.examples.repo.remove": "trama repo :remove api\ntrama --json repo :remove api",
 	"help.related.repo.remove":  "repo :add, repo :list",
 
 	"help.long.repo.list":     "List the repositories of the manifest with their URL, branch and whether the clone is present.",
-	"help.examples.repo.list": "trama repo :list\ntrama repo :list --json",
+	"help.examples.repo.list": "trama repo :list\ntrama --json repo :list",
 	"help.related.repo.list":  "repo :check, project :status",
 
 	"help.long.repo.check":     "Read each repository's remote pointer with git fetch and show whether it matches the local loom.",
-	"help.examples.repo.check": "trama repo :check\ntrama repo :check --json",
+	"help.examples.repo.check": "trama repo :check\ntrama --json repo :check",
 	"help.related.repo.check":  "repo :list, loom :relocate",
 
 	"help.long.repo.relocate":     "Update the repository URL in loom.json and the clone origin without touching content. The new URL must differ and not exist in the manifest.",
@@ -150,11 +150,11 @@ var helpEn = map[string]string{
 
 	"help.long.agent.remove":     "Deactivate an agent and undo every materialization recorded for it.",
 	"help.arg.agent.remove":      "Name of the active agent to deactivate.",
-	"help.examples.agent.remove": "trama agent :remove claude\ntrama agent :remove --json opencode",
+	"help.examples.agent.remove": "trama agent :remove claude\ntrama --json agent :remove opencode",
 	"help.related.agent.remove":  "agent :add, agent :list, project :unlink",
 
 	"help.long.agent.list":     "List declared and active agents with their mode and repositories.",
-	"help.examples.agent.list": "trama agent :list\ntrama agent :list --json",
+	"help.examples.agent.list": "trama agent :list\ntrama --json agent :list",
 	"help.related.agent.list":  "agent :add, agent :remove",
 
 	"help.long.skill.add":          "Copy a skill into the shared pool after validating SKILL.md, record its origin in loom.json, add it to the chosen knowledge selection and re-materialize. Warns about scripts and local sources.",
@@ -163,7 +163,7 @@ var helpEn = map[string]string{
 	"help.mod.skill.add.path":      "Subfolder inside the origin that contains SKILL.md.",
 	"help.mod.skill.add.ref":       "Branch, tag or commit to read from the git origin.",
 	"help.mod.skill.add.knowledge": "Knowledge layer whose selection receives the new skill.",
-	"help.examples.skill.add":      "trama skill :add https://github.com/x/skills --path review\ntrama skill :add --from path ./my-skill --knowledge backend",
+	"help.examples.skill.add":      "trama skill :add --path review https://github.com/x/skills\ntrama skill :add --from path --knowledge backend ./my-skill",
 	"help.related.skill.add":       "skill :update, skill :list, skill :remove",
 
 	"help.long.skill.update":     "Bring a skill back from its recorded origin, replacing the pool copy atomically, updating the manifest and re-materializing.",
@@ -173,12 +173,12 @@ var helpEn = map[string]string{
 	"help.related.skill.update":  "skill :add, skill :list",
 
 	"help.long.skill.list":     "Show the skill pool with origin, ref, whether a knowledge selects the skill and the agents where it is materialized.",
-	"help.examples.skill.list": "trama skill :list\ntrama skill :list --json",
+	"help.examples.skill.list": "trama skill :list\ntrama --json skill :list",
 	"help.related.skill.list":  "skill :add, skill :enable, skill :disable",
 
 	"help.long.skill.remove":     "Undo the recorded materializations of a skill, delete its pool copy and remove it from the manifest and explicit selections.",
 	"help.arg.skill.remove":      "Pool id of the skill to remove.",
-	"help.examples.skill.remove": "trama skill :remove review\ntrama skill :remove --json review",
+	"help.examples.skill.remove": "trama skill :remove review\ntrama --json skill :remove review",
 	"help.related.skill.remove":  "skill :add, skill :list",
 
 	"help.long.skill.enable":          "Add a skill to an explicit knowledge selection and re-materialize. With a wildcard selection it is already selected.",
@@ -226,26 +226,26 @@ var helpEn = map[string]string{
 	"help.related.knowledge.assign":  "knowledge :list, knowledge :new, project :link",
 
 	"help.long.knowledge.list":     "List the knowledge layers with their assigned repositories, selected skills, commands and MCP servers.",
-	"help.examples.knowledge.list": "trama knowledge :list\ntrama knowledge :list --json",
+	"help.examples.knowledge.list": "trama knowledge :list\ntrama --json knowledge :list",
 	"help.related.knowledge.list":  "knowledge :assign, knowledge :new",
 
 	"help.long.knowledge.remove":     "List the files of a knowledge layer and remove it after confirmation, only when no repository uses it. main is reserved.",
 	"help.arg.knowledge.remove":      "Name of the knowledge layer to remove.",
-	"help.examples.knowledge.remove": "trama knowledge :remove backend\ntrama knowledge :remove --json backend",
+	"help.examples.knowledge.remove": "trama knowledge :remove backend\ntrama --json knowledge :remove backend",
 	"help.related.knowledge.remove":  "knowledge :new, knowledge :assign",
 
 	"help.long.mcp.list":     "List the canonical MCP servers with layer, effective repositories, command or URL, references, trust, personal opt-out and receiving agents.",
-	"help.examples.mcp.list": "trama mcp :list\ntrama mcp :list --json",
+	"help.examples.mcp.list": "trama mcp :list\ntrama --json mcp :list",
 	"help.related.mcp.list":  "mcp :disable, mcp :enable, project :doctor",
 
 	"help.long.mcp.disable":     "Store a personal opt-out for one MCP server in state.json and re-materialize without touching the loom.",
 	"help.arg.mcp.disable":      "Name of the MCP server to hide on this machine.",
-	"help.examples.mcp.disable": "trama mcp :disable jira\ntrama mcp :disable --json jira",
+	"help.examples.mcp.disable": "trama mcp :disable jira\ntrama --json mcp :disable jira",
 	"help.related.mcp.disable":  "mcp :enable, mcp :list",
 
 	"help.long.mcp.enable":     "Remove the personal opt-out of an MCP server and re-materialize. A local server asks for trust first.",
 	"help.arg.mcp.enable":      "Name of the MCP server to show again on this machine.",
-	"help.examples.mcp.enable": "trama mcp :enable jira\ntrama mcp :enable --json jira",
+	"help.examples.mcp.enable": "trama mcp :enable jira\ntrama --json mcp :enable jira",
 	"help.related.mcp.enable":  "mcp :disable, mcp :list",
 
 	"help.long.config.lang":     "Show the effective interface language and where it comes from, or save the global language in the user configuration.",

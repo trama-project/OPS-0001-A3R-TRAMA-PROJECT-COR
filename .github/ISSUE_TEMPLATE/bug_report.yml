@@ -37,6 +37,6 @@ body:
     id: actual
     attributes:
       label: Actual behavior
-      description: Include `trama project :doctor --json` when possible.
+      description: Include `trama --json project :doctor` when possible.
     validations:
       required: true

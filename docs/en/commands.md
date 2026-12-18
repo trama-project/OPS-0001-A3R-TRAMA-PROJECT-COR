@@ -7,6 +7,12 @@ also accepts the aliases `-help`, `--h`, `--?`, `-h`, `-?`, `/h` and `/?`, and
 must be the last token (`E_CLI_HELP_TRAILING`). Tab completion is documented in
 [completion.md](completion.md).
 
+Boolean modifiers accept three forms: `--flag`, `--flag=true|false` and
+`--flag true|false`. The token after a bare boolean is taken as its value only
+when it is exactly `true` or `false`. To pass an argument literally named `true`
+or `false` after a bare boolean, use `--`, for example
+`knowledge :import --dry-run -- true` or `knowledge :import --dry-run=true true`.
+
 Examples label the shell: **PowerShell** or **bash**.
 
 ## project

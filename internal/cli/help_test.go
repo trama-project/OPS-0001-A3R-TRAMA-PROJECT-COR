@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -52,6 +53,80 @@ func TestHelpCoverage(t *testing.T) {
 			requireKey(t, lang, "help.topic."+topic)
 			requireKey(t, lang, "help.topic."+topic+".body")
 			requireKey(t, lang, "help.topic."+topic+".docs")
+		}
+	}
+}
+
+func splitExampleWords(line string) ([]string, error) {
+	var words []string
+	var current strings.Builder
+	quote := byte(0)
+	hasToken := false
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+				continue
+			}
+			current.WriteByte(c)
+			hasToken = true
+			continue
+		}
+		switch c {
+		case ' ', '\t':
+			if hasToken {
+				words = append(words, current.String())
+				current.Reset()
+				hasToken = false
+			}
+		case '"', '\'':
+			quote = c
+			hasToken = true
+		default:
+			current.WriteByte(c)
+			hasToken = true
+		}
+	}
+	if quote != 0 {
+		return nil, fmt.Errorf("unterminated quote in %q", line)
+	}
+	if hasToken {
+		words = append(words, current.String())
+	}
+	return words, nil
+}
+
+func TestHelpExamplesParse(t *testing.T) {
+	check := func(lang, key, value string) {
+		for _, line := range strings.Split(strings.ReplaceAll(value, "\r\n", "\n"), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			words, err := splitExampleWords(line)
+			if err != nil {
+				t.Errorf("%s %s example %q: %v", lang, key, line, err)
+				continue
+			}
+			if len(words) == 0 || words[0] != "trama" {
+				t.Errorf("%s %s example %q does not start with trama", lang, key, line)
+				continue
+			}
+			if _, err := grammar.Parse(words[1:]); err != nil {
+				t.Errorf("%s %s example %q does not parse: %v", lang, key, line, err)
+			}
+		}
+	}
+
+	for _, lang := range []string{"en", "es"} {
+		for subject, actions := range grammar.Commands {
+			key := "help.subject.example." + subject
+			check(lang, key, i18n.T(lang, key, nil))
+			for action := range actions {
+				key := "help.examples." + subject + "." + action
+				check(lang, key, i18n.T(lang, key, nil))
+			}
 		}
 	}
 }

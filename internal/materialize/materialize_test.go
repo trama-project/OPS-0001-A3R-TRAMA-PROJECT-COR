@@ -168,7 +168,7 @@ func TestBuiltinCommandMaterialization(t *testing.T) {
 			found = string(entry.Content)
 		}
 	}
-	if !strings.Contains(found, "trama knowledge :imports") {
+	if !strings.Contains(found, "trama --json knowledge :imports") {
 		t.Fatalf("builtin content = %q", found)
 	}
 

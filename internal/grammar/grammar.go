@@ -231,7 +231,7 @@ func choice(value string, values ...string) ModifierSpec {
 }
 
 // boolean returns a --flag modifier that defaults to false and may be written
-// bare or as --flag=true|false.
+// bare, as --flag=true|false or as --flag true|false.
 func boolean() ModifierSpec {
 	return ModifierSpec{Default: "false", HasDefault: true, Bool: true}
 }
@@ -409,7 +409,12 @@ func Parse(args []string) (Invocation, error) {
 				}
 				if mod.Bool {
 					if !hasValue {
-						value = "true"
+						if i+1 < len(args) && (args[i+1] == "true" || args[i+1] == "false") {
+							value = args[i+1]
+							i++
+						} else {
+							value = "true"
+						}
 					}
 					if !allowed([]string{"true", "false"}, value) {
 						return inv, invalidValue("--"+flag, value)

@@ -67,4 +67,4 @@
 - **Comando no encontrado tras instalar**: abre una terminal nueva; el instalador
   solo toca el PATH de usuario cuando usa la carpeta por defecto.
 
-Usa `trama project :doctor --json` al reportar un problema.
+Usa `trama --json project :doctor` al reportar un problema.

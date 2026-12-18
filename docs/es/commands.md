@@ -7,6 +7,12 @@ detallada con ejemplos. `--help` admite además los alias `-help`, `--h`, `--?`,
 `-h`, `-?`, `/h` y `/?`, y debe ser el último token (`E_CLI_HELP_TRAILING`). El
 autocompletado está documentado en [completion.md](completion.md).
 
+Los modificadores booleanos aceptan tres formas: `--flag`, `--flag=true|false`
+y `--flag true|false`. El token siguiente a un booleano sin valor se toma como
+su valor solo si es exactamente `true` o `false`. Para pasar un argumento llamado
+literalmente `true` o `false` tras un booleano sin valor, usa `--`, por ejemplo
+`knowledge :import --dry-run -- true` o `knowledge :import --dry-run=true true`.
+
 Los ejemplos indican el shell: **PowerShell** o **bash**.
 
 ## project

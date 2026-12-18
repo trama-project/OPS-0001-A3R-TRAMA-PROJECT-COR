@@ -2,7 +2,7 @@
 name: cmd-trama-normalize
 description: Normalize everything imported into the loom to Trama's structure and remove the imported leftovers
 source: builtin
-version: 1.4.0
+version: 1.6.1
 ---
 # Normalize imported knowledge
 
@@ -31,7 +31,7 @@ from the loom or `tools/`.
 
 ## Strict scope
 
-1. Run `trama knowledge :imports --json` first.
+1. Run `trama --json knowledge :imports` first.
 2. Work only on the `pending` entries it returns and on files under the
    `context/imported/` folder of the knowledge named by each ledger path
    (usually `{{loom-absolute-path}}/knowledge/main/`; an import made with

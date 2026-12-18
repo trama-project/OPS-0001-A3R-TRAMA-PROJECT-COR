@@ -1,6 +1,7 @@
 package builtin
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
@@ -23,7 +24,7 @@ func TestNormalizeCommand(t *testing.T) {
 		t.Fatalf("canonical parse = %+v %v", rendered, err)
 	}
 	for _, needle := range []string{
-		"trama knowledge :imports", "trama knowledge :settle", "Never rewrite",
+		"trama --json knowledge :imports", "trama knowledge :settle", "Never rewrite",
 		"Never touch `repos/`", "trama project :link", "loom :push",
 	} {
 		if !strings.Contains(command.Doc.Body, needle) {
@@ -32,6 +33,110 @@ func TestNormalizeCommand(t *testing.T) {
 	}
 	if !strings.Contains(command.Doc.Body, "{{loom-absolute-path}}") {
 		t.Error("normalize builtin does not use the loom absolute path marker")
+	}
+}
+
+func builtinCodeUnits(content string) []string {
+	var units []string
+	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
+	inFence := false
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			inFence = !inFence
+			continue
+		}
+		if inFence {
+			units = append(units, line)
+		}
+	}
+	inline := regexp.MustCompile("`([^`\\n]+)`")
+	for _, match := range inline.FindAllStringSubmatch(content, -1) {
+		units = append(units, match[1])
+	}
+	return units
+}
+
+var builtinTramaWord = regexp.MustCompile(`\btrama\b`)
+
+func builtinTramaCommands(content string) []string {
+	var commands []string
+	for _, unit := range builtinCodeUnits(content) {
+		for _, line := range strings.Split(strings.ReplaceAll(unit, "\r\n", "\n"), "\n") {
+			locs := builtinTramaWord.FindAllStringIndex(line, -1)
+			for i, loc := range locs {
+				end := len(line)
+				if i+1 < len(locs) {
+					end = locs[i+1][0]
+				}
+				rest := strings.TrimSpace(line[loc[1]:end])
+				if rest != "" {
+					commands = append(commands, "trama "+rest)
+				}
+			}
+		}
+	}
+	return commands
+}
+
+func builtinNormalizeToken(token string) string {
+	token = strings.TrimLeft(token, "(`\"'[{")
+	return strings.TrimRight(token, ".,;:!?`\"'()]{}")
+}
+
+func builtinGlobalFlagAfterSubject(command string) string {
+	fields := strings.Fields(command)
+	if len(fields) == 0 || builtinNormalizeToken(fields[0]) != "trama" {
+		return ""
+	}
+	tokens := fields[1:]
+	i := 0
+	for i < len(tokens) {
+		token := builtinNormalizeToken(tokens[i])
+		if token == "" || strings.HasPrefix(token, "#") {
+			return ""
+		}
+		if token == "--lang" {
+			i += 2
+			continue
+		}
+		if strings.HasPrefix(token, "--lang=") || token == "--json" || token == "--colorfull" || token == "--offcolor" || token == "--version" {
+			i++
+			continue
+		}
+		if strings.HasPrefix(token, "-") || strings.HasPrefix(token, "/") {
+			i++
+			continue
+		}
+		break
+	}
+	if i >= len(tokens) {
+		return ""
+	}
+	for j := i + 1; j < len(tokens); j++ {
+		token := builtinNormalizeToken(tokens[j])
+		if token == "" || strings.HasPrefix(token, "#") {
+			break
+		}
+		if token == "--json" || token == "--lang" || strings.HasPrefix(token, "--lang=") ||
+			token == "--colorfull" || token == "--offcolor" || token == "--version" {
+			return token
+		}
+	}
+	return ""
+}
+
+func TestBuiltinCommandsUseGlobalFlagsBeforeSubject(t *testing.T) {
+	commands, err := List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range commands {
+		for _, text := range builtinTramaCommands(string(command.Data)) {
+			if flag := builtinGlobalFlagAfterSubject(text); flag != "" {
+				t.Errorf("%s: command %q puts global flag %s after the subject", command.FileName, text, flag)
+			}
+		}
 	}
 }
 

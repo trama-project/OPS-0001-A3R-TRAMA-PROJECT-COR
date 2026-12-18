@@ -111,6 +111,7 @@ func Complete(lang string, args []string, load Loader) Result {
 	usedMods := map[string]bool{}
 	modValues := map[string]string{}
 	pendingMod := ""
+	pendingBool := ""
 	pendingLang := false
 
 	for _, token := range words {
@@ -148,6 +149,14 @@ func Complete(lang string, args []string, load Loader) Result {
 				pendingMod = ""
 				continue
 			}
+			if pendingBool != "" {
+				mod := pendingBool
+				pendingBool = ""
+				if token == "true" || token == "false" {
+					modValues[mod] = token
+					continue
+				}
+			}
 			if strings.HasPrefix(token, "--") {
 				name, value, hasEq := splitToken(token)
 				mod, ok := spec.Modifiers[name]
@@ -159,7 +168,9 @@ func Complete(lang string, args []string, load Loader) Result {
 					modValues[name] = value
 					continue
 				}
-				if !mod.Bool {
+				if mod.Bool {
+					pendingBool = name
+				} else {
 					pendingMod = name
 				}
 				continue
@@ -206,22 +217,32 @@ func Complete(lang string, args []string, load Loader) Result {
 		if argSeen {
 			return Result{Directive: DirectiveNone}
 		}
-		if strings.HasPrefix(current, "--") {
+		var result Result
+		switch {
+		case strings.HasPrefix(current, "--"):
 			if name, valuePart, hasEq := splitToken(current); hasEq {
-				return completeModifierEquals(lang, subject, action, spec, name, valuePart, getState)
+				result = completeModifierEquals(lang, subject, action, spec, name, valuePart, getState)
+			} else {
+				result = Result{Suggestions: completeModifiers(lang, subject, action, spec, usedMods, current), Directive: DirectiveNone}
 			}
-			return Result{Suggestions: completeModifiers(lang, subject, action, spec, usedMods, current), Directive: DirectiveNone}
-		}
-		if strings.HasPrefix(current, "-") || strings.HasPrefix(current, "/") {
-			return Result{Suggestions: completeModifiers(lang, subject, action, spec, usedMods, current), Directive: DirectiveNone}
-		}
-		if spec.Arg == grammar.ArgNone {
+		case strings.HasPrefix(current, "-") || strings.HasPrefix(current, "/"):
+			result = Result{Suggestions: completeModifiers(lang, subject, action, spec, usedMods, current), Directive: DirectiveNone}
+		case spec.Arg == grammar.ArgNone:
 			if current == "" && len(spec.Modifiers) > 0 {
-				return Result{Suggestions: completeModifiers(lang, subject, action, spec, usedMods, current), Directive: DirectiveNone}
+				result = Result{Suggestions: completeModifiers(lang, subject, action, spec, usedMods, current), Directive: DirectiveNone}
+			} else {
+				result = Result{Directive: DirectiveNone}
 			}
-			return Result{Directive: DirectiveNone}
+		default:
+			result = completeArgument(lang, subject, action, spec, modValues, current, getState)
 		}
-		return completeArgument(lang, subject, action, spec, modValues, current, getState)
+		if pendingBool != "" {
+			boolSuggestions := filterWithDescriptions(lang, []string{"true", "false"}, current, "complete.value.").Suggestions
+			if len(boolSuggestions) > 0 {
+				result.Suggestions = append(boolSuggestions, result.Suggestions...)
+			}
+		}
+		return result
 	}
 	return Result{Directive: DirectiveNone}
 }

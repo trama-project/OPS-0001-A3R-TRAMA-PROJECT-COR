@@ -66,4 +66,4 @@
 - **Command not found after install**: open a new terminal; the installer adds
   the install folder to the user PATH only when it uses the default location.
 
-Use `trama project :doctor --json` when reporting a problem.
+Use `trama --json project :doctor` when reporting a problem.

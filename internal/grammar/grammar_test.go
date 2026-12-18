@@ -62,6 +62,105 @@ func TestBooleanModifier(t *testing.T) {
 	requireFailure(t, err, failure.CodeCLIInvalidValue, "error.cli.invalid_value")
 }
 
+func TestBooleanModifiersAcceptThreeForms(t *testing.T) {
+	found := 0
+	for subject, actions := range Commands {
+		for action, spec := range actions {
+			for modName, mod := range spec.Modifiers {
+				if !mod.Bool {
+					continue
+				}
+				found++
+				cases := []struct {
+					name      string
+					modTokens []string
+					want      string
+				}{
+					{"bare", []string{"--" + modName}, "true"},
+					{"equals true", []string{"--" + modName + "=true"}, "true"},
+					{"equals false", []string{"--" + modName + "=false"}, "false"},
+					{"separate true", []string{"--" + modName, "true"}, "true"},
+					{"separate false", []string{"--" + modName, "false"}, "false"},
+				}
+				for _, tc := range cases {
+					t.Run(subject+" :"+action+" --"+modName+" "+tc.name, func(t *testing.T) {
+						args := []string{subject, ":" + action}
+						args = append(args, tc.modTokens...)
+						if spec.Arg == ArgRequired {
+							args = append(args, "value")
+						}
+						inv, err := Parse(args)
+						if err != nil {
+							t.Fatalf("Parse(%v) = %v", args, err)
+						}
+						if len(inv.Actions) != 1 {
+							t.Fatalf("actions = %d, want 1", len(inv.Actions))
+						}
+						if got := inv.Actions[0].Mod(modName); got != tc.want {
+							t.Errorf("Mod(%q) = %q, want %q", modName, got, tc.want)
+						}
+						if spec.Arg == ArgRequired {
+							if inv.Actions[0].Arg == nil || *inv.Actions[0].Arg != "value" {
+								t.Errorf("Arg = %v, want value", inv.Actions[0].Arg)
+							}
+						}
+					})
+				}
+			}
+		}
+	}
+	if found != 5 {
+		t.Errorf("found %d boolean modifiers, want 5", found)
+	}
+}
+
+func TestBooleanSeparateValueEdgeCases(t *testing.T) {
+	inv, err := Parse([]string{"loom", ":relocate", "--dry-run", "https://github.com/x/new-loom"})
+	if err != nil {
+		t.Fatalf("relocate bare: %v", err)
+	}
+	if got := inv.Actions[0].Mod("dry-run"); got != "true" {
+		t.Errorf("relocate bare dry-run = %q, want true", got)
+	}
+	if got := *inv.Actions[0].Arg; got != "https://github.com/x/new-loom" {
+		t.Errorf("relocate bare arg = %q", got)
+	}
+
+	inv, err = Parse([]string{"loom", ":relocate", "--dry-run", "false", "https://github.com/x/new-loom"})
+	if err != nil {
+		t.Fatalf("relocate false: %v", err)
+	}
+	if got := inv.Actions[0].Mod("dry-run"); got != "false" {
+		t.Errorf("relocate false dry-run = %q, want false", got)
+	}
+	if got := *inv.Actions[0].Arg; got != "https://github.com/x/new-loom" {
+		t.Errorf("relocate false arg = %q", got)
+	}
+
+	inv, err = Parse([]string{"knowledge", ":import", "--dry-run", "--", "true"})
+	if err != nil {
+		t.Fatalf("import -- true: %v", err)
+	}
+	if got := inv.Actions[0].Mod("dry-run"); got != "true" {
+		t.Errorf("import -- true dry-run = %q, want true", got)
+	}
+	if inv.Actions[0].Arg == nil || *inv.Actions[0].Arg != "true" {
+		t.Errorf("import -- true arg = %v, want true", inv.Actions[0].Arg)
+	}
+
+	_, err = Parse([]string{"knowledge", ":import", "--dry-run", "true"})
+	requireFailure(t, err, failure.CodeCLIMissingArg, "error.cli.missing_arg")
+
+	_, err = Parse([]string{"knowledge", ":imports", "--all", "maybe"})
+	requireFailure(t, err, failure.CodeCLITooManyArgs, "error.cli.too_many_args")
+
+	_, err = Parse([]string{"knowledge", ":imports", "--all=maybe"})
+	requireFailure(t, err, failure.CodeCLIInvalidValue, "error.cli.invalid_value")
+
+	_, err = Parse([]string{"knowledge", ":imports", "--all", "true", "--all"})
+	requireFailure(t, err, failure.CodeCLIDuplicateFlag, "error.cli.duplicate_flag")
+}
+
 func TestHelpAfterSubject(t *testing.T) {
 	inv, err := Parse([]string{"project", "--help"})
 	if err != nil || !inv.Global.Help || inv.Subject != "project" || len(inv.Actions) != 0 {
