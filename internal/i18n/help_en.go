@@ -193,6 +193,11 @@ var helpEn = map[string]string{
 	"help.examples.skill.disable":      "trama skill :disable review\ntrama skill :disable --knowledge backend review",
 	"help.related.skill.disable":       "skill :enable, skill :list",
 
+	"help.long.skill.segregate":        "Replace main's wildcard skill selection with the pool skills that no layer selects explicitly, in alphabetical order, and re-materialize. Reports the new main list and the skills each repository stops receiving. With an explicit main selection, or without extra layers, it changes nothing.",
+	"help.mod.skill.segregate.dry-run": "Show the segregation plan without writing anything.",
+	"help.examples.skill.segregate":    "trama skill :segregate --dry-run\ntrama skill :segregate",
+	"help.related.skill.segregate":     "skill :enable, skill :disable, knowledge :list",
+
 	"help.long.knowledge.import":        "Discover, plan and apply an import of existing agent knowledge into the loom without overwriting files. Writes are recorded in the import ledger.",
 	"help.arg.knowledge.import":         "Source to import: a manifest repository name (--from repo) or a folder path (--from path).",
 	"help.mod.knowledge.import.from":    "Kind of source: a repository of the project or a folder on disk.",

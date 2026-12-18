@@ -72,6 +72,11 @@ Los ejemplos indican el shell: **PowerShell** o **bash**.
 - `skill :remove <id>` — quita una skill y sus materializaciones.
 - `skill :enable <id>` / `skill :disable <id>` — añade o quita una skill en la
   selección de un knowledge. `--knowledge <k>` (main).
+- `skill :segregate` — sustituye la selección `"*"` de `main` por las skills del
+  pool que ninguna capa selecciona explícitamente y re-materializa; muestra la
+  lista nueva de `main` y lo que deja de recibir cada repositorio. `--dry-run`
+  muestra el plan sin escribir. Un `main` explícito o un loom de una sola capa
+  no cambian.
 
 ## knowledge
 

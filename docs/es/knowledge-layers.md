@@ -42,7 +42,19 @@ Para un repositorio cuya capa es `backend`, en este orden:
 
 El pool (`loom/skills/`) es compartido. Una selección `"*"` en `main` sigue
 significando todo el pool, así que la segregación real exige una lista explícita
-en `main`. Doctor avisa `W_KNOWLEDGE_SKILLS_ALL` cuando existen otras capas.
+en `main`. Doctor avisa `W_KNOWLEDGE_SKILLS_ALL` cuando existen otras capas; el
+mismo aviso se emite, una vez por comando, al asignar skills a otra capa
+(`knowledge :import --into`, `skill :add --knowledge`, `skill :enable
+--knowledge`, `knowledge :assign`) mientras `main` tiene `"*"`. El aviso termina
+con el remedio `trama skill :segregate --dry-run`.
+
+`skill :segregate` cambia `"*"` en `main` por las skills del pool que ninguna
+capa selecciona explícitamente, en orden alfabético (puede quedar `[]`),
+re-materializa y muestra la lista nueva de `main` y las skills que deja de
+recibir cada repositorio. `--dry-run` muestra el plan sin escribir. Un `main`
+explícito, o un loom sin capas además de `main`, no cambia. Una capa con `"*"`
+no aporta nombres explícitos y se avisa con `W_KNOWLEDGE_LAYER_SKILLS_ALL`; esa
+capa sigue recibiendo todo el pool. `skill :segregate` exige formato 2.
 
 ## Modo project
 
@@ -74,6 +86,8 @@ trama knowledge :list
 trama knowledge :assign --to "main" "api"     # quita la asignación
 trama knowledge :remove "backend"             # lista archivos y pregunta
 trama skill :enable --knowledge "backend" "spring-review"
+trama skill :segregate --dry-run
+trama skill :segregate
 trama knowledge :import --from path --into "backend" ./knowledge-v0
 ```
 

@@ -209,19 +209,33 @@ for tool folders in the same way.
 
 ## 6. MCP servers
 
-Only `.mcp.json`, `opencode.json` and `opencode.jsonc` at the **root** of the
-source are imported as MCP definitions. In a v0.0.0 instance, the
-`adapters/opencode/opencode.json` file is imported under `context/imported/`
-without its `mcp` section, and its `permission` settings are not copied
-automatically: copy them by hand to
-`knowledge/<layer>/adapters/opencode/opencode.json`. This is the 1.6.x
-behavior; 1.7.0 changes it.
+A single import reads `.mcp.json`, `opencode.json` and `opencode.jsonc` at the
+root of the source. In a v0.0.0 instance it also reads
+`adapters/opencode/opencode.json`, `adapters/opencode/opencode.jsonc` and
+`adapters/claude/.mcp.json`; the legacy `adapters/opencode/opencode.json`
+writes its MCP servers to `knowledge/<layer>/mcp/` and its `permission` to
+`knowledge/<layer>/adapters/opencode/opencode.json` on its own. No temporary
+folders and no manual permission copy are needed. Review `W_IMPORT_PERMISSIONS`
+because imported permissions are active immediately. Unreadable
+`opencode.json` files are omitted with `W_MCP_INVALID` and never copied.
+
+Duplicate server names are handled deterministically: identical definitions are
+written once, different ones become conflicts under
+`context/imported/<source>/mcp/<name>.json` (then `-2`, `-3`…). A server
+identical to one already in `main` is not repeated in a layer; a different one
+goes to the layer and wins. Only those conflicts and leftover legacy keys still
+need review during normalization.
 
 ## 7. Skills
 
 With `"skills": ["*"]` in `main`, the lists of the other layers do not restrict
-anything. Put an explicit list in `knowledge/main/knowledge.json`, which may be
-`[]`, before relying on layer segregation.
+anything. Preview the change with `trama skill :segregate --dry-run`, which shows
+the new explicit list for `main` and the skills each repository stops receiving,
+then run `trama skill :segregate`. It replaces `"*"` with the pool skills that
+no layer selects explicitly (it may become `[]`). If a layer has `"*"` it keeps
+receiving the whole pool and is reported with `W_KNOWLEDGE_LAYER_SKILLS_ALL`.
+The same warning `W_KNOWLEDGE_SKILLS_ALL` appears in doctor and when assigning
+skills to a layer while `main` is still a wildcard.
 
 ## 8. Normalize
 
@@ -347,5 +361,5 @@ that belong to that repository.
 | `W_TARGET_TRACKED` when activating agents | The repository already tracks agent files. | Publish the loom, remove the tracked copies in the repository with `git rm` plus a normal commit or pull request, and then run `trama project :link`. |
 | `E_AGENT_ACTIVE` on `agent :add` | The agent is already active, in any mode; it can only have one mode at a time. | To change its mode or repositories, run `agent :remove` and add it again with the desired `--mode`; if it already has the mode you want, just use it. |
 | Old paths such as `.agents/` keep appearing | Hand-written paths from the previous structure were imported. | Search and correct them during normalization with `/cmd-trama-normalize`. |
-| `W_KNOWLEDGE_SKILLS_ALL` in `project :doctor` | `main` selects `"*"` and other layers exist. | Put an explicit skill list in `knowledge/main/knowledge.json` (it may be `[]`). |
-| MCP or permissions missing after importing a v0.0.0 instance | 1.6.x imports only root MCP files and does not copy `opencode.json` permissions from `adapters/`. | Copy permissions by hand into `knowledge/<layer>/adapters/opencode/opencode.json` and define MCP under `knowledge/<layer>/mcp/`. |
+| `W_KNOWLEDGE_SKILLS_ALL` in `project :doctor` or after assigning skills | `main` selects `"*"` and other layers exist. | Preview with `trama skill :segregate --dry-run`, then run `trama skill :segregate`; or edit `knowledge/main/knowledge.json` (it may be `[]`). |
+| MCP or permission conflicts after importing a v0.0.0 instance | The layer already had a different MCP server or adapter permission; Trama never overwrites it. | Review the proposal under `knowledge/<layer>/context/imported/<source>/mcp/` or `.../adapters/opencode/opencode.json` and merge it by hand if needed. |

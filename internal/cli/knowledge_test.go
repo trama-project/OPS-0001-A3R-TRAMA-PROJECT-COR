@@ -25,7 +25,8 @@ func TestKnowledgeCommandsEndToEnd(t *testing.T) {
 		}
 	}
 
-	if stdout, stderr, code := run("knowledge", ":assign", "--to", "backend", "api"); code != 0 || stderr != "" {
+	stdout, stderr, code = run("knowledge", ":assign", "--to", "backend", "api")
+	if code != 0 || !strings.Contains(stderr, "trama skill :segregate --dry-run") {
 		t.Fatalf("knowledge :assign = %q/%q/%d", stdout, stderr, code)
 	}
 	if stdout, stderr, code := run("project", ":link"); code != 0 || stderr != "" {

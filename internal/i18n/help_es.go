@@ -193,6 +193,11 @@ var helpEs = map[string]string{
 	"help.examples.skill.disable":      "trama skill :disable review\ntrama skill :disable --knowledge backend review",
 	"help.related.skill.disable":       "skill :enable, skill :list",
 
+	"help.long.skill.segregate":        "Sustituye la selección comodín de skills de main por las skills del pool que ninguna capa selecciona explícitamente, en orden alfabético, y re-materializa. Muestra la lista nueva de main y las skills que deja de recibir cada repositorio. Si main ya es explícito o no hay capas además de main, no cambia nada.",
+	"help.mod.skill.segregate.dry-run": "Muestra el plan de segregación sin escribir nada.",
+	"help.examples.skill.segregate":    "trama skill :segregate --dry-run\ntrama skill :segregate",
+	"help.related.skill.segregate":     "skill :enable, skill :disable, knowledge :list",
+
 	"help.long.knowledge.import":        "Descubre, planifica y aplica una importación de conocimiento de agentes existente al loom sin sobrescribir archivos. Las escrituras se registran en el ledger de importación.",
 	"help.arg.knowledge.import":         "Origen a importar: un repositorio del manifest (--from repo) o una carpeta (--from path).",
 	"help.mod.knowledge.import.from":    "Tipo de origen: un repositorio del proyecto o una carpeta en disco.",

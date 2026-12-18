@@ -129,16 +129,37 @@ move it to the loom.
 ## Import
 
 `knowledge :import --from repo|path` recognizes `.mcp.json` and the `mcp`
-section of `opencode.json`/`opencode.jsonc` (V1 and V2). It writes one canonical
-file per server, converts **every** literal value of `env` and `headers` (and URL
-credentials) into `${<SERVER>_<KEY>}`, keeps existing references, converts
-`{env:NAME}` to `${NAME}` and lists the variables it created without their
-values. A name that already exists is imported under
-`context/imported/<source>/mcp/` and reported as a conflict. `opencode.jsonc` is
-normalized first (comments and trailing commas outside strings are removed); if
-it is not valid JSONC it is skipped with `W_IMPORT_JSONC_INVALID` and not
-imported. The raw `.mcp.json` is never copied, and the `mcp` section is removed
-from an imported `opencode.json`/`opencode.jsonc`.
+section of `opencode.json`/`opencode.jsonc` (V1 and V2). For a v0.0.0 `--from
+path` source it also reads, in order after the root files,
+`adapters/opencode/opencode.json`, `adapters/opencode/opencode.jsonc` and
+`adapters/claude/.mcp.json`; links, oversized files and secret candidates are
+skipped as everywhere else. It writes one canonical file per server, converts
+**every** literal value of `env` and `headers` (and URL credentials) into
+`${<SERVER>_<KEY>}`, keeps existing references, converts `{env:NAME}` to
+`${NAME}` and lists the variables it created without their values. A mixed
+header such as `Bearer {env:X}` becomes a new reference whose value must contain
+the whole header, including `Bearer`; existing references are left untouched.
+
+Duplicate servers in one import are compared in canonical form: an identical
+definition already planned in the same import produces no extra write; the same
+name with different content becomes a conflict at
+`context/imported/<source>/mcp/<name>.json` (then `-2`, `-3`…). Against the
+destination layer, identical is `skip-identical` and different is a conflict.
+With `--into` a layer, a server identical to the one in `main` is skipped
+because the layer already inherits it; a different one is copied to the layer,
+which wins (doctor reports `knowledge.shadowed`).
+
+The raw `.mcp.json` is never copied, and the `mcp` section is removed from an
+imported `opencode.json`/`opencode.jsonc`. Any unreadable `opencode.json`, at
+the root or in an adapter, is omitted and never copied, with `W_MCP_INVALID`
+and its full path in `name`; this also applies to `--from repo` and `--as
+documents|tools`. `opencode.jsonc` is normalized first (comments and trailing
+commas outside strings are removed); if it is not valid JSONC it is skipped
+with `W_IMPORT_JSONC_INVALID` and not imported. Legacy v0.0.0
+`adapters/opencode/opencode.json` permissions are imported into
+`knowledge/<layer>/adapters/opencode/opencode.json` (only `permission`, rule
+order preserved, `W_IMPORT_PERMISSIONS`); its other keys go to
+`context/imported/` without `mcp` or `permission` (`W_IMPORT_LEGACY_ADAPTER`).
 
 Define the values in your own environment. `project :doctor` reports each
 referenced variable as defined or missing (presence only) and whether the local

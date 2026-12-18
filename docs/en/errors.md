@@ -91,7 +91,12 @@ Common fixes:
 - `W_CANONICAL_INVALID` — see the command help and the message parameters.
 - `W_IMPORT_CLEANUP_SKIPPED` — see the command help and the message parameters.
 - `W_IMPORT_CONFLICT` — see the command help and the message parameters.
-- `W_IMPORT_LEGACY_ADAPTER` — see the command help and the message parameters.
+- `W_IMPORT_LEGACY_ADAPTER` — a legacy adapter file (or the remaining keys of
+  a v0.0.0 `adapters/opencode/opencode.json`, listed in `keys`) was imported as
+  context (`path`).
+- `W_IMPORT_PERMISSIONS` — imported permissions were written to the layer
+  adapter and are already active; review them. `path` is the project-relative
+  destination `loom/knowledge/<layer>/adapters/opencode/opencode.json`.
 - `W_IMPORT_LINK_SKIPPED` — see the command help and the message parameters.
 - `W_IMPORT_NOTHING` — see the command help and the message parameters.
 - `W_IMPORT_SECRET_SKIPPED` — see the command help and the message parameters.
@@ -110,9 +115,18 @@ Common fixes:
 
 - `E_MCP_UNKNOWN` - `mcp :enable` or `mcp :disable` names a server that does not exist.
 - `E_MIGRATION_MCP_REPOS` - a format-1 MCP definition limits itself to concrete repositories (`{name}`, `{repos}`); create a knowledge layer, move the file to `knowledge/<layer>/mcp/` and repeat `project :migrate`.
-- `W_KNOWLEDGE_SKILLS_ALL` - (doctor) `main` selects every skill with `"*"`, so added layers cannot segregate skills.
+- `W_KNOWLEDGE_SKILLS_ALL` - `main` selects every skill with `"*"`. Doctor
+  reports it when other layers exist; assigning skills to another layer
+  (`knowledge :import --into`, `skill :add --knowledge`, `skill :enable
+  --knowledge`, `knowledge :assign`) also warns once without blocking. The
+  message ends with `trama skill :segregate --dry-run`.
+- `W_KNOWLEDGE_LAYER_SKILLS_ALL` - `skill :segregate` found a layer with `"*"`
+  (`knowledge`); it contributes no explicit names and keeps receiving the whole
+  pool.
 - `W_MCP_EXE_MISSING` - (doctor) the local server command is not in `PATH`.
-- `W_MCP_INVALID` - a canonical MCP definition was skipped; see `name` and `reason`.
+- `W_MCP_INVALID` - an MCP definition was skipped; see `name` and `reason`. For
+  an unreadable `opencode.json` (root or adapter), `name` is the full path and
+  the file is omitted, never copied.
 - `W_MCP_MIGRATION_PENDING` - a format-1 MCP definition with a concrete `repos` list was not materialized; create a layer, move the file and run `project :migrate` (`name`).
 - `W_MCP_UNTRUSTED` - a local server was not materialized until the member trusts it.
 - `W_MCP_VAR_MISSING` - (doctor) a referenced variable is not defined; the value is never read.

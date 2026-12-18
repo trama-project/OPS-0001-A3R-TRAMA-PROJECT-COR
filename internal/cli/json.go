@@ -317,6 +317,18 @@ type skillToggleData struct {
 	Entries   int    `json:"entries"`
 }
 
+type removedSkillsData struct {
+	Repo   string   `json:"repo"`
+	Skills []string `json:"skills"`
+}
+
+type skillSegregateData struct {
+	Knowledge     string              `json:"knowledge"`
+	Skills        []string            `json:"skills"`
+	Changed       bool                `json:"changed"`
+	RemovedByRepo []removedSkillsData `json:"removedByRepo"`
+}
+
 type importData struct {
 	Source     string            `json:"source"`
 	Copied     int               `json:"copied"`
@@ -780,6 +792,22 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 			return write(true, skillToggleData{Skill: result.Skill, Knowledge: result.Knowledge,
 				Enabled: result.Enabled, Changed: result.Changed, Agents: result.Agents, Entries: result.Entries},
 				nil, materializeWarnings(lang, result.Warnings))
+		case "segregate":
+			if err := migrate.EnsureNoPending(root); err != nil {
+				return fail(err)
+			}
+			result, err := ops.SegregateSkills(runner, root, action.Mod("dry-run") == "true", policy)
+			if err != nil {
+				return fail(err)
+			}
+			removed := make([]removedSkillsData, 0, len(result.RemovedByRepo))
+			for _, item := range result.RemovedByRepo {
+				removed = append(removed, removedSkillsData{Repo: item.Repo, Skills: nonNilSlice(item.Skills)})
+			}
+			return write(true, skillSegregateData{
+				Knowledge: result.Knowledge, Skills: nonNilSlice(result.Skills),
+				Changed: result.Changed, RemovedByRepo: removed,
+			}, nil, materializeWarnings(lang, result.Warnings))
 		}
 	case "loom":
 		runner, root, err := openProject()
@@ -1148,11 +1176,20 @@ func warningMessage(lang string, warning materialize.Warning) string {
 	case ops.WImportJSONCInvalid:
 		return i18n.T(lang, "warn.import.jsonc_invalid", params)
 	case ops.WImportLegacyAdapter:
+		if params["keys"] != "" {
+			return i18n.T(lang, "warn.import.legacy_adapter_keys", params)
+		}
 		return i18n.T(lang, "warn.import.legacy_adapter", params)
+	case ops.WImportPermissions:
+		return i18n.T(lang, "warn.import.permissions", params)
 	case ops.WImportCleanupSkipped:
 		return i18n.T(lang, "warn.import.cleanup_skipped", nil)
 	case ops.WImportNothing:
 		return i18n.T(lang, "warn.import.nothing", nil)
+	case ops.WKnowledgeSkillsAll:
+		return i18n.T(lang, "warn.knowledge.skills_all", params)
+	case ops.WKnowledgeLayerSkillsAll:
+		return i18n.T(lang, "warn.knowledge.layer_skills_all", params)
 	case ops.WMCPInvalid:
 		return i18n.T(lang, "warn.mcp.invalid", params)
 	case ops.WMCPMigrationPending:

@@ -47,6 +47,7 @@ the agent names specific repositories.
 | `agent :add` / `:remove` / `:list` | agent fields (`name`, `mode`, `repos`, `declared`, `active`) |
 | `skill :add` | `agents`, `entries` |
 | `skill :enable` / `:disable` | `skill`, `knowledge`, `enabled`, `changed`, `agents`, `entries` |
+| `skill :segregate` | `knowledge`, `skills[]`, `changed`, `removedByRepo[]` (`repo`, `skills[]`) |
 | `skill :update` | `id`, `source`, `old_commit`, `new_commit`, `ref`, `changed`, `pinned`, `up_to_date`, `agents`, `entries` |
 | `skill :list` | array of `id`, `source`, `ref`, `selected`, `agents` |
 | `skill :remove` | `skill` |

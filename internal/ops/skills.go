@@ -264,6 +264,10 @@ func AddSkill(r gitx.Runner, opts SkillAddOptions) (SkillAddResult, error) {
 	result.Agents = linked.Agents
 	result.Entries = linked.Entries
 	result.Warnings = append(result.Warnings, linked.Warnings...)
+	if warning := knowledgeSkillsAllWarning(loom, version); warning != nil {
+		result.Warnings = append(result.Warnings, *warning)
+	}
+	result.Warnings = dedupeWarnings(result.Warnings)
 	return result, nil
 }
 

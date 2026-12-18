@@ -11,9 +11,12 @@
 
   Los archivos de agente van a `knowledge/main/context/imported/api/`; las
   skills válidas al pool. `.env`, claves, enlaces y archivos de más de 100 MB se
-  omiten con aviso. `--clean yes` quita solo copias versionadas, sin cambios y
-  con el hash importado, con un commit acotado y push bajo candado. `ask`
-  necesita terminal; si no la hay, conserva los archivos y avisa.
+  omiten con aviso. `.mcp.json`, `opencode.json` y `opencode.jsonc` de la raíz se
+  leen para servidores MCP; un `opencode.json` ilegible se omite con
+  `W_MCP_INVALID` (su ruta completa en `name`) y nunca se copia. `--clean yes`
+  quita solo copias versionadas, sin cambios y con el hash importado, con un
+  commit acotado y push bajo candado. `ask` necesita terminal; si no la hay,
+  conserva los archivos y avisa.
 
 - Desde una carpeta:
 
@@ -27,10 +30,27 @@
   `adapters/` se trata como knowledge v0.0.0 y se mapea a `knowledge/main/`.
   Lo que no encaja se copia bajo `context/imported/<carpeta>/`.
 
+  En un origen v0.0.0 la importación lee además, después de los archivos de la
+  raíz, `adapters/opencode/opencode.json`, `adapters/opencode/opencode.jsonc` y
+  `adapters/claude/.mcp.json` para servidores MCP. El `permission` del adaptador
+  se escribe en `knowledge/<capa>/adapters/opencode/opencode.json` conservando el
+  orden de las reglas y avisa `W_IMPORT_PERMISSIONS`; `$schema` se descarta. Las
+  demás claves (sin `mcp` ni `permission`) se copian bajo `context/imported/`
+  con `W_IMPORT_LEGACY_ADAPTER`. Nunca se sobrescribe: lo idéntico se omite y lo
+  distinto es un conflicto que queda en `context/imported/`.
+
 `--dry-run` imprime el plan y no escribe. `--clean` solo aplica a repo. La guía
 completa está en `loom/documents/guides/MIGRATING-FROM-V0.md` del loom. Para
 adoptar un proyecto existente con sus propios repositorios, consulta
 [adopting-existing-projects.md](adopting-existing-projects.md).
+
+## Skills en capas
+
+Importar skills a una capa mientras `main` sigue seleccionando `"*"` avisa
+`W_KNOWLEDGE_SKILLS_ALL`; el comando continúa. Usa
+`trama skill :segregate --dry-run` para ver cómo quedaría al cambiar el comodín
+por las skills del pool que ninguna capa selecciona explícitamente, y después
+`trama skill :segregate`.
 
 ## Normalizar el conocimiento importado
 

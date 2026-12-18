@@ -129,16 +129,38 @@ loom.
 ## Importación
 
 `knowledge :import --from repo|path` reconoce `.mcp.json` y la sección `mcp` de
-`opencode.json`/`opencode.jsonc` (V1 y V2). Escribe un archivo canónico por
+`opencode.json`/`opencode.jsonc` (V1 y V2). En un origen v0.0.0 con `--from
+path` lee también, en orden después de los archivos de la raíz,
+`adapters/opencode/opencode.json`, `adapters/opencode/opencode.jsonc` y
+`adapters/claude/.mcp.json`; los enlaces, archivos sobredimensionados y
+candidatos a secreto se omiten como en el resto. Escribe un archivo canónico por
 servidor, convierte **todo** valor literal de `env` y `headers` (y credenciales
 de la URL) en `${<SERVIDOR>_<CLAVE>}`, conserva las referencias existentes,
 convierte `{env:NOMBRE}` en `${NOMBRE}` y lista las variables creadas sin sus
-valores. Un nombre que ya existe se importa en
-`context/imported/<origen>/mcp/` y se reporta como conflicto. `opencode.jsonc` se
-normaliza primero (se quitan comentarios y comas finales fuera de cadenas); si no
-es JSONC válido se omite con `W_IMPORT_JSONC_INVALID` y no se importa. El
-`.mcp.json` crudo nunca se copia y la sección `mcp` se quita del
-`opencode.json`/`opencode.jsonc` importado.
+valores. Una cabecera mixta como `Bearer {env:X}` se convierte en una referencia
+nueva cuyo valor debe contener la cabecera completa, con `Bearer` incluido; las
+referencias existentes no se tocan.
+
+Los servidores duplicados en una misma importación se comparan en forma
+canónica: una definición idéntica ya planeada en la misma importación no genera
+otra escritura; el mismo nombre con distinto contenido es un conflicto en
+`context/imported/<origen>/mcp/<nombre>.json` (después `-2`, `-3`…). Contra la
+capa destino, lo idéntico es `skip-identical` y lo distinto es conflicto. Con
+`--into` una capa, un servidor idéntico al de `main` se omite porque la capa ya
+lo hereda; si es distinto se copia en la capa, que gana (doctor informa
+`knowledge.shadowed`).
+
+El `.mcp.json` crudo nunca se copia y la sección `mcp` se quita del
+`opencode.json`/`opencode.jsonc` importado. Cualquier `opencode.json` ilegible,
+de la raíz o de un adaptador, se omite y nunca se copia, con `W_MCP_INVALID` y su
+ruta completa en `name`; vale también para `--from repo` y `--as
+documents|tools`. `opencode.jsonc` se normaliza primero (se quitan comentarios y
+comas finales fuera de cadenas); si no es JSONC válido se omite con
+`W_IMPORT_JSONC_INVALID` y no se importa. Los permisos del
+`adapters/opencode/opencode.json` legado de v0.0.0 se importan a
+`knowledge/<capa>/adapters/opencode/opencode.json` (solo `permission`, orden de
+reglas conservado, `W_IMPORT_PERMISSIONS`); sus demás claves van a
+`context/imported/` sin `mcp` ni `permission` (`W_IMPORT_LEGACY_ADAPTER`).
 
 Define los valores en tu propio entorno. `project :doctor` informa cada variable
 referenciada como definida o faltante (solo presencia) y si el ejecutable local

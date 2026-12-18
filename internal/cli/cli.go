@@ -205,6 +205,8 @@ func runWithPolicy(args []string, env func(string) string, stdout, stderr io.Wri
 			return runSkillToggle(inv.Actions[0], true, lang, p, policy)
 		case "disable":
 			return runSkillToggle(inv.Actions[0], false, lang, p, policy)
+		case "segregate":
+			return runSkillSegregate(inv.Actions[0], lang, p, policy)
 		}
 	}
 
@@ -1161,6 +1163,58 @@ func runSkillToggle(action grammar.Action, enable bool, lang string, p *ui.Print
 	return 0
 }
 
+// runSkillSegregate replaces main's wildcard selection with the pool skills
+// that no layer selects explicitly.
+func runSkillSegregate(action grammar.Action, lang string, p *ui.Printer, policy urlnorm.Policy) int {
+	dryRun := action.Mod("dry-run") == "true"
+	runner, root, err := openProject()
+	if err != nil {
+		return fail(p, lang, err)
+	}
+	if code, blocked := pendingWrite(root, lang, p); blocked {
+		return code
+	}
+	result, err := ops.SegregateSkills(runner, root, dryRun, policy)
+	if err != nil {
+		return fail(p, lang, err)
+	}
+	switch result.Status {
+	case "no-layers":
+		p.Info(i18n.T(lang, "cli.skill.segregate.no_layers", nil))
+		writeMaterializeWarnings(p, lang, result.Warnings)
+		return 0
+	case "explicit":
+		p.Info(i18n.T(lang, "cli.skill.segregate.explicit", nil))
+		writeMaterializeWarnings(p, lang, result.Warnings)
+		return 0
+	}
+	if dryRun {
+		p.Info(i18n.T(lang, "cli.skill.segregate.plan", nil))
+	} else {
+		p.OK(i18n.T(lang, "cli.skill.segregate.done", nil))
+	}
+	skills := strings.Join(result.Skills, ", ")
+	if skills == "" {
+		skills = i18n.T(lang, "cli.value.none", nil)
+	}
+	p.Info(i18n.T(lang, "cli.skill.segregate.main_skills", map[string]string{"skills": skills}))
+	for _, item := range result.RemovedByRepo {
+		p.Info(i18n.T(lang, "cli.skill.segregate.removed", map[string]string{
+			"repo": item.Repo, "skills": strings.Join(item.Skills, ", "),
+		}))
+	}
+	if result.Agents > 0 {
+		p.Info(i18n.T(lang, "cli.knowledge.assign.relinked", map[string]string{
+			"agents": strconv.Itoa(result.Agents), "entries": strconv.Itoa(result.Entries),
+		}))
+	}
+	writeMaterializeWarnings(p, lang, result.Warnings)
+	if !dryRun {
+		p.Info(i18n.T(lang, "cli.skill.segregate.push", nil))
+	}
+	return 0
+}
+
 // runKnowledgeImport imports existing agent knowledge into the loom.
 func runKnowledgeImport(action grammar.Action, lang string, p *ui.Printer, policy urlnorm.Policy) int {
 	source := ""
@@ -1837,11 +1891,21 @@ func writeMaterializeWarnings(p *ui.Printer, lang string, warnings []materialize
 		case ops.WImportJSONCInvalid:
 			p.Warn(i18n.T(lang, "warn.import.jsonc_invalid", warning.Params))
 		case ops.WImportLegacyAdapter:
-			p.Warn(i18n.T(lang, "warn.import.legacy_adapter", warning.Params))
+			key := "warn.import.legacy_adapter"
+			if warning.Params["keys"] != "" {
+				key = "warn.import.legacy_adapter_keys"
+			}
+			p.Warn(i18n.T(lang, key, warning.Params))
+		case ops.WImportPermissions:
+			p.Warn(i18n.T(lang, "warn.import.permissions", warning.Params))
 		case ops.WImportCleanupSkipped:
 			p.Warn(i18n.T(lang, "warn.import.cleanup_skipped", nil))
 		case ops.WImportNothing:
 			p.Warn(i18n.T(lang, "warn.import.nothing", nil))
+		case ops.WKnowledgeSkillsAll:
+			p.Warn(i18n.T(lang, "warn.knowledge.skills_all", warning.Params))
+		case ops.WKnowledgeLayerSkillsAll:
+			p.Warn(i18n.T(lang, "warn.knowledge.layer_skills_all", warning.Params))
 		case ops.WMCPInvalid:
 			p.Warn(i18n.T(lang, "warn.mcp.invalid", warning.Params))
 		case ops.WMCPMigrationPending:

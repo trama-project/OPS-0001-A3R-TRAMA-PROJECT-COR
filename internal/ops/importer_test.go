@@ -68,20 +68,22 @@ func TestImportPathV0Mapping(t *testing.T) {
 
 	plan := planImport(t, r, root, ops.ImportOptions{Source: source, From: "path"})
 	for sourcePath, want := range map[string]string{
-		"AGENTS.md":                       ops.ImportCopy,
-		"context/one.md":                  ops.ImportCopy,
-		"commands/review.md":              ops.ImportCopy,
-		"commands/plain.md":               ops.ImportCopy,
-		"agents/audit.md":                 ops.ImportCopy,
-		"templates/t.md":                  ops.ImportCopy,
-		"adapters/claude/role.md":         ops.ImportCopy,
-		"adapters/claude/CLAUDE.md":       ops.ImportConflict,
-		"adapters/opencode/opencode.json": ops.ImportConflict,
-		"README.md":                       ops.ImportCopy,
+		"AGENTS.md":                 ops.ImportCopy,
+		"context/one.md":            ops.ImportCopy,
+		"commands/review.md":        ops.ImportCopy,
+		"commands/plain.md":         ops.ImportCopy,
+		"agents/audit.md":           ops.ImportCopy,
+		"templates/t.md":            ops.ImportCopy,
+		"adapters/claude/role.md":   ops.ImportCopy,
+		"adapters/claude/CLAUDE.md": ops.ImportConflict,
+		"README.md":                 ops.ImportCopy,
 	} {
 		if got := entryAction(plan, sourcePath); got != want {
 			t.Errorf("%s action = %q, want %q", sourcePath, got, want)
 		}
+	}
+	if _, ok := entryBySource(plan, "adapters/opencode/opencode.json"); ok {
+		t.Error("an empty legacy opencode.json adapter generated an entry")
 	}
 	var invalid, legacy bool
 	for _, warning := range plan.Warnings {

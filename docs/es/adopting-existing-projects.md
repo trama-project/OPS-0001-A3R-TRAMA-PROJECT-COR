@@ -207,18 +207,34 @@ la importación; no se limpian hasta después de publicar el loom (punto 9). Usa
 
 ## 6. Servidores MCP
 
-Solo se importan como definiciones MCP los archivos `.mcp.json`, `opencode.json`
-y `opencode.jsonc` de la **raíz** del origen. En una instancia v0.0.0, el archivo
-`adapters/opencode/opencode.json` se importa en `context/imported/` sin su
-sección `mcp`, y sus ajustes de `permission` no se copian automáticamente:
-cópialos a mano a `knowledge/<capa>/adapters/opencode/opencode.json`. Este es el
-comportamiento de 1.6.x; 1.7.0 lo cambia.
+Una sola importación lee `.mcp.json`, `opencode.json` y `opencode.jsonc` de la
+raíz del origen. En una instancia v0.0.0 lee además
+`adapters/opencode/opencode.json`, `adapters/opencode/opencode.jsonc` y
+`adapters/claude/.mcp.json`; el `adapters/opencode/opencode.json` legado escribe
+sus servidores MCP en `knowledge/<capa>/mcp/` y su `permission` en
+`knowledge/<capa>/adapters/opencode/opencode.json` por sí solo. Ya no hacen
+falta carpetas temporales ni pasar permisos a mano. Revisa
+`W_IMPORT_PERMISSIONS`, porque los permisos importados quedan activos de
+inmediato. Los `opencode.json` ilegibles se omiten con `W_MCP_INVALID` y nunca se
+copian.
+
+Los servidores duplicados se resuelven de forma determinista: lo idéntico se
+escribe una vez; lo distinto queda como conflicto en
+`context/imported/<origen>/mcp/<nombre>.json` (después `-2`, `-3`…). Un servidor
+idéntico al que ya está en `main` no se repite en la capa; uno distinto va a la
+capa y gana. Solo esos conflictos y las claves legadas sobrantes requieren
+revisión al normalizar.
 
 ## 7. Skills
 
 Con `"skills": ["*"]` en `main`, las listas de las demás capas no restringen
-nada. Pon en `knowledge/main/knowledge.json` una lista explícita, que puede ser
-`[]`, antes de confiar en la segregación por capas.
+nada. Previsualiza el cambio con `trama skill :segregate --dry-run`, que muestra
+la lista explícita nueva de `main` y las skills que deja de recibir cada
+repositorio, y después ejecuta `trama skill :segregate`. Cambia `"*"` por las
+skills del pool que ninguna capa selecciona explícitamente (puede quedar `[]`).
+Si una capa tiene `"*"`, sigue recibiendo todo el pool y se avisa con
+`W_KNOWLEDGE_LAYER_SKILLS_ALL`. El mismo aviso `W_KNOWLEDGE_SKILLS_ALL` aparece
+en doctor y al asignar skills a una capa mientras `main` sigue en comodín.
 
 ## 8. Normalizar
 
@@ -344,5 +360,5 @@ que corresponden a ese repositorio.
 | `W_TARGET_TRACKED` al activar agentes | El repositorio ya versiona archivos de agente. | Publica el loom, quita las copias versionadas del repositorio con `git rm` y un commit normal o un pull request, y después ejecuta `trama project :link`. |
 | `E_AGENT_ACTIVE` en `agent :add` | El agente ya está activo, en cualquier modo; solo puede tener un modo a la vez. | Para cambiar su modo o repositorios, ejecuta `agent :remove` y vuelve a agregarlo con el `--mode` deseado; si ya tiene el modo deseado, úsalo tal cual. |
 | Siguen apareciendo rutas viejas como `.agents/` | Se importaron rutas escritas a mano de la estructura anterior. | Búscalas y corrígelas al normalizar con `/cmd-trama-normalize`. |
-| `W_KNOWLEDGE_SKILLS_ALL` en `project :doctor` | `main` selecciona `"*"` y existen otras capas. | Pon una lista explícita de skills en `knowledge/main/knowledge.json` (puede ser `[]`). |
-| Faltan MCP o permisos tras importar una instancia v0.0.0 | 1.6.x solo importa archivos MCP de la raíz y no copia los permisos de `opencode.json` desde `adapters/`. | Copia los permisos a mano a `knowledge/<capa>/adapters/opencode/opencode.json` y define los MCP en `knowledge/<capa>/mcp/`. |
+| `W_KNOWLEDGE_SKILLS_ALL` en `project :doctor` o al asignar skills | `main` selecciona `"*"` y existen otras capas. | Previsualiza con `trama skill :segregate --dry-run` y ejecuta `trama skill :segregate`; o edita `knowledge/main/knowledge.json` (puede ser `[]`). |
+| Conflictos de MCP o permisos tras importar una instancia v0.0.0 | La capa ya tenía otro servidor MCP o permiso de adaptador; Trama nunca lo sobrescribe. | Revisa la propuesta en `knowledge/<capa>/context/imported/<origen>/mcp/` o `.../adapters/opencode/opencode.json` y fusiónala a mano si hace falta. |

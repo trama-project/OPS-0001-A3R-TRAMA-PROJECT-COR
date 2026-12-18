@@ -1117,7 +1117,7 @@ func TestProjectDoctor(t *testing.T) {
 				i18n.T("en", "cli.project.doctor.builtin_state", nil),
 			},
 			{"cmd-create-new-adr", "1.4.0", i18n.T("en", "cli.project.doctor.builtin_active", nil)},
-			{"cmd-trama-normalize", "1.6.1", i18n.T("en", "cli.project.doctor.builtin_active", nil)},
+			{"cmd-trama-normalize", "1.7.0", i18n.T("en", "cli.project.doctor.builtin_active", nil)},
 		}) +
 		line(i18n.T("en", "cli.project.doctor.ok", nil))
 

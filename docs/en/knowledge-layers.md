@@ -42,7 +42,19 @@ For a repository whose layer is `backend`, in this order:
 
 The pool (`loom/skills/`) is shared. A selection of `"*"` in `main` still means
 the whole pool, so real segregation needs an explicit list in `main`. Doctor
-warns `W_KNOWLEDGE_SKILLS_ALL` when other layers exist.
+warns `W_KNOWLEDGE_SKILLS_ALL` when other layers exist; the same warning is
+emitted, once per command, when skills are assigned to another layer
+(`knowledge :import --into`, `skill :add --knowledge`, `skill :enable
+--knowledge`, `knowledge :assign`) while `main` has `"*"`. The warning ends with
+the remedy `trama skill :segregate --dry-run`.
+
+`skill :segregate` replaces `"*"` in `main` with the pool skills that no layer
+selects explicitly, in alphabetical order (it may become `[]`), re-materializes,
+and reports the new list of `main` plus the skills each repository stops
+receiving. `--dry-run` shows the plan without writing. An explicit `main`, or a
+loom without extra layers, is left unchanged. A layer with `"*"` contributes no
+explicit names and is reported with `W_KNOWLEDGE_LAYER_SKILLS_ALL`; that layer
+keeps receiving the whole pool. `skill :segregate` requires format 2.
 
 ## Project mode
 
@@ -74,6 +86,8 @@ trama knowledge :list
 trama knowledge :assign --to "main" "api"     # remove the assignment
 trama knowledge :remove "backend"             # lists files and asks
 trama skill :enable --knowledge "backend" "spring-review"
+trama skill :segregate --dry-run
+trama skill :segregate
 trama knowledge :import --from path --into "backend" ./knowledge-v0
 ```
 

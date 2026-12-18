@@ -4,6 +4,47 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.0] - 2026-12-18
+
+Imports legacy v0.0.0 adapters into the target layer and adds a command to
+segregate skills when `main` selects every skill.
+
+### Added
+
+- `skill :segregate [--dry-run]` replaces `"*"` in `knowledge/main` with the
+  pool skills no layer selects explicitly (alphabetical, may be `[]`),
+  re-materializes and reports the new `main` list and the skills each repository
+  stops receiving. With `--json` it returns `knowledge`, `skills`,
+  `changed` and `removedByRepo` (arrays are always `[]`, never `null`). An
+  explicit `main` or a loom without extra layers is left unchanged; a layer
+  with `"*"` warns `W_KNOWLEDGE_LAYER_SKILLS_ALL`. It requires format 2.
+- `knowledge :import` of a v0.0.0 `--from path` source reads MCP servers from
+  `adapters/opencode/opencode.json`, `adapters/opencode/opencode.jsonc` and
+  `adapters/claude/.mcp.json` after the root files, with the same link, size and
+  secret filters. The legacy `adapters/opencode/opencode.json` writes
+  `permission` to `knowledge/<layer>/adapters/opencode/opencode.json` with the
+  rule order preserved and warns `W_IMPORT_PERMISSIONS`; other keys (without
+  `mcp`, `permission` or `$schema`) go to `context/imported/` with
+  `W_IMPORT_LEGACY_ADAPTER` and its key names.
+- `W_KNOWLEDGE_SKILLS_ALL` is also emitted once when assigning skills to
+  another layer (`knowledge :import --into`, `skill :add --knowledge`,
+  `skill :enable --knowledge`, `knowledge :assign`) while `main` has `"*"`. The
+  message, also in doctor, ends with `trama skill :segregate --dry-run`.
+
+### Fixed
+
+- Duplicate MCP servers in one import are compared in canonical form: identical
+  definitions are written once, and different definitions with the same name
+  become conflicts under `context/imported/<source>/mcp/<name>.json` (then
+  `-2`, `-3`…). With `--into` a layer, a server identical to `main` is skipped;
+  a different one is copied to the layer.
+- Any unreadable `opencode.json`, at the root or in an adapter, is omitted and
+  never copied, with `W_MCP_INVALID` and its full path in `name`, for
+  `--from repo`, `--from path` and `--as documents|tools`. Literal MCP values
+  never reach the loom.
+- `cmd-trama-normalize` notes that adapter permissions and MCP already arrive
+  in the layer; only conflicts remain.
+
 ## [1.6.2] - 2026-12-18
 
 Fixes README files loaded as agent instructions and JSON output of empty lists,

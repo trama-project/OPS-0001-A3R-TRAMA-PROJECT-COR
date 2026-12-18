@@ -1,8 +1,10 @@
 package ops
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -42,6 +44,7 @@ const (
 	WImportSkillInvalid   = "W_IMPORT_SKILL_INVALID"
 	WImportJSONCInvalid   = "W_IMPORT_JSONC_INVALID"
 	WImportLegacyAdapter  = "W_IMPORT_LEGACY_ADAPTER"
+	WImportPermissions    = "W_IMPORT_PERMISSIONS"
 	WImportCleanupSkipped = "W_IMPORT_CLEANUP_SKIPPED"
 	WImportNothing        = "W_IMPORT_NOTHING"
 )
@@ -85,15 +88,17 @@ type ImportEntry struct {
 
 // ImportPlan is the pure discovery result.
 type ImportPlan struct {
-	SourceName string
-	Entries    []ImportEntry
-	Warnings   []materialize.Warning
-	Cleanup    []string
-	Skills     []importSkill
-	MCPs       []string
-	MCPVars    []string
-	files      []importFile
-	mcpFiles   []importMCPFile
+	SourceName   string
+	Entries      []ImportEntry
+	Warnings     []materialize.Warning
+	Cleanup      []string
+	Skills       []importSkill
+	MCPs         []string
+	MCPVars      []string
+	files        []importFile
+	mcpFiles     []importMCPFile
+	plannedMCP   map[string]*plannedMCP
+	mcpConflicts map[string]int
 }
 
 type importMCPFile struct {
@@ -226,7 +231,7 @@ func planRepoImport(r gitx.Runner, root string, opts ImportOptions) (ImportPlan,
 	excluded := excludedMaterializations(st, name)
 
 	plan := ImportPlan{SourceName: name}
-	planMCPFiles(&plan, repoDir, loom, opts.Into, importedRoot, name)
+	planMCPFiles(&plan, repoDir, loom, opts.Into, importedRoot, name, false, opts.MaxFileSize)
 	for _, candidate := range importRepoCandidates {
 		abs := filepath.Join(repoDir, filepath.FromSlash(candidate))
 		info, err := os.Lstat(abs)
@@ -313,6 +318,10 @@ func addRepoFile(plan *ImportPlan, repoDir, abs, rel, importedRoot string, maxSi
 		}
 		file.data = normalized
 		file.hash = hashBytes(normalized)
+	} else if strings.EqualFold(base, "opencode.json") && !json.Valid(file.data) {
+		plan.Warnings = append(plan.Warnings, materialize.Warning{Code: WMCPInvalid,
+			Params: map[string]string{"name": rel, "reason": "invalid JSON"}})
+		return nil
 	}
 	file = sanitizeOpenCode(file)
 	target := filepath.Join(importedRoot, filepath.FromSlash(rel))
@@ -404,8 +413,13 @@ func planPathImport(r gitx.Runner, root string, opts ImportOptions, as string) (
 	}
 
 	importedRoot := loompath.File(loom, opts.Into, "context", "imported", sourceName)
-	planMCPFiles(&plan, source, loom, opts.Into, importedRoot, sourceName)
-	if !isV0Knowledge(source) {
+	v0 := isV0Knowledge(source)
+	if !v0 {
+		planMCPFiles(&plan, source, loom, opts.Into, importedRoot, sourceName, false, opts.MaxFileSize)
+	} else {
+		planMCPFiles(&plan, source, loom, opts.Into, importedRoot, sourceName, true, opts.MaxFileSize)
+	}
+	if !v0 {
 		if _, err := os.Stat(importedRoot); err == nil {
 			return ImportPlan{}, importExists(importedRoot)
 		}
@@ -438,6 +452,10 @@ func planPathImport(r gitx.Runner, root string, opts ImportOptions, as string) (
 			plan.Warnings = append(plan.Warnings, *filterWarning)
 		}
 		if !ok || strings.HasPrefix(file.rel, "skills/") {
+			continue
+		}
+		if file.rel == "adapters/opencode/opencode.json" {
+			planOpenCodeAdapter(&plan, loom, opts.Into, importedRoot, file)
 			continue
 		}
 		target, action, warning := pathImportTarget(loom, opts.Into, sourceName, file.rel)
@@ -519,8 +537,7 @@ func pathImportTarget(loom, into, sourceName, rel string) (target, action string
 		return loompath.File(loom, into, "AGENTS.md"), ImportCopy, nil
 	}
 	legacy := map[string]bool{
-		"adapters/opencode/opencode.json": true,
-		"adapters/claude/CLAUDE.md":       true,
+		"adapters/claude/CLAUDE.md": true,
 	}
 	if legacy[clean] {
 		w := importWarning(WImportLegacyAdapter, clean)
@@ -722,8 +739,236 @@ func filterImportFile(file safeFile) (safeFile, bool, *materialize.Warning) {
 		}
 		file.data = normalized
 		file.hash = hashBytes(normalized)
+	} else if strings.EqualFold(base, "opencode.json") && !json.Valid(file.data) {
+		w := materialize.Warning{Code: WMCPInvalid,
+			Params: map[string]string{"name": file.rel, "reason": "invalid JSON"}}
+		return file, false, &w
 	}
 	return sanitizeOpenCode(file), true, nil
+}
+
+// planOpenCodeAdapter translates the legacy v0.0.0 OpenCode adapter:
+// permission goes to the layer adapter, the rest of the keys (without mcp,
+// $schema or permission) go to context/imported. Existing files are never
+// overwritten.
+func planOpenCodeAdapter(plan *ImportPlan, loom, into, importedRoot string, file safeFile) {
+	const sourceRel = "adapters/opencode/opencode.json"
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(file.data, &raw); err != nil {
+		return
+	}
+	permRaw, hasPerm := raw["permission"]
+	legacyTarget := filepath.Join(importedRoot, "adapters", "opencode", "opencode.json")
+	permConflict := false
+	if hasPerm {
+		adapterTarget := loompath.File(loom, into, "adapters", "opencode", "opencode.json")
+		adapterContent, err := marshalPermissionDoc(permRaw)
+		if err != nil {
+			plan.Warnings = append(plan.Warnings, materialize.Warning{Code: WMCPInvalid,
+				Params: map[string]string{"name": sourceRel, "reason": err.Error()}})
+		} else if existing, err := os.ReadFile(adapterTarget); err == nil {
+			action := ImportConflict
+			target := legacyTarget
+			if adapterPermissionEqual(existing, permRaw) {
+				action = ImportSkipIdentical
+				target = adapterTarget
+			} else {
+				permConflict = true
+			}
+			plan.Entries = append(plan.Entries, ImportEntry{
+				Source: sourceRel + "#permission", Target: projectRel(target), Action: action,
+			})
+		} else if os.IsNotExist(err) {
+			plan.Entries = append(plan.Entries, ImportEntry{
+				Source: sourceRel + "#permission", Target: projectRel(adapterTarget), Action: ImportCopy,
+			})
+			plan.files = append(plan.files, importFile{
+				source: file.source, target: adapterTarget, rel: sourceRel,
+				hash: hashBytes(adapterContent), data: adapterContent,
+			})
+			plan.Warnings = append(plan.Warnings, materialize.Warning{Code: WImportPermissions,
+				Params: map[string]string{"path": projectRelative(loom, adapterTarget)}})
+		} else {
+			permConflict = true
+			plan.Entries = append(plan.Entries, ImportEntry{
+				Source: sourceRel + "#permission", Target: projectRel(legacyTarget), Action: ImportConflict,
+			})
+		}
+	}
+
+	rest := map[string]json.RawMessage{}
+	var restKeys []string
+	for key, value := range raw {
+		switch key {
+		case "permission", "mcp", "$schema":
+			continue
+		}
+		rest[key] = value
+		restKeys = append(restKeys, key)
+	}
+	sort.Strings(restKeys)
+
+	if len(rest) == 0 && !permConflict {
+		return
+	}
+	imported := map[string]json.RawMessage{}
+	for key, value := range rest {
+		imported[key] = value
+	}
+	if permConflict {
+		imported["permission"] = permRaw
+	}
+	content, err := marshalRawObject(imported)
+	if err != nil {
+		return
+	}
+	plan.files = append(plan.files, importFile{
+		source: file.source, target: legacyTarget, rel: sourceRel,
+		hash: hashBytes(content), data: content,
+	})
+	if len(restKeys) > 0 {
+		plan.Entries = append(plan.Entries, ImportEntry{
+			Source: sourceRel, Target: projectRel(legacyTarget), Action: ImportConflict,
+		})
+		plan.Warnings = append(plan.Warnings, materialize.Warning{Code: WImportLegacyAdapter,
+			Params: map[string]string{"path": sourceRel, "keys": strings.Join(restKeys, ", ")}})
+	}
+}
+
+type permissionDoc struct {
+	Permission json.RawMessage `json:"permission"`
+}
+
+func marshalPermissionDoc(permission json.RawMessage) ([]byte, error) {
+	return marshalIndentNoEscape(permissionDoc{Permission: permission})
+}
+
+func marshalRawObject(values map[string]json.RawMessage) ([]byte, error) {
+	return marshalIndentNoEscape(values)
+}
+
+func marshalIndentNoEscape(value any) ([]byte, error) {
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(value); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func adapterPermissionEqual(existing []byte, permission json.RawMessage) bool {
+	var root map[string]json.RawMessage
+	if err := json.Unmarshal(existing, &root); err != nil || len(root) != 1 {
+		return false
+	}
+	value, ok := root["permission"]
+	if !ok {
+		return false
+	}
+	return rawJSONEqual(value, permission)
+}
+
+// rawJSONEqual compares two JSON values semantically without depending on
+// string escapes or whitespace, while preserving object key order as
+// significant. It never builds maps, so duplicate keys and order stay visible.
+func rawJSONEqual(a, b json.RawMessage) bool {
+	left := json.NewDecoder(bytes.NewReader(a))
+	right := json.NewDecoder(bytes.NewReader(b))
+	left.UseNumber()
+	right.UseNumber()
+	equal, ok := equalJSONTokens(left, right)
+	if !ok || !equal {
+		return false
+	}
+	if _, err := left.Token(); err != io.EOF {
+		return false
+	}
+	if _, err := right.Token(); err != io.EOF {
+		return false
+	}
+	return true
+}
+
+func equalJSONTokens(left, right *json.Decoder) (bool, bool) {
+	tokenLeft, errLeft := left.Token()
+	tokenRight, errRight := right.Token()
+	if errLeft != nil || errRight != nil {
+		return false, false
+	}
+	return equalJSONToken(left, right, tokenLeft, tokenRight)
+}
+
+func equalJSONToken(left, right *json.Decoder, tokenLeft, tokenRight json.Token) (bool, bool) {
+	switch valueLeft := tokenLeft.(type) {
+	case json.Delim:
+		valueRight, ok := tokenRight.(json.Delim)
+		if !ok || valueLeft != valueRight {
+			return false, true
+		}
+		switch valueLeft {
+		case '{':
+			for {
+				keyLeft, errLeft := left.Token()
+				keyRight, errRight := right.Token()
+				if errLeft != nil || errRight != nil {
+					return false, false
+				}
+				if keyLeft == json.Delim('}') || keyRight == json.Delim('}') {
+					return keyLeft == json.Delim('}') && keyRight == json.Delim('}'), true
+				}
+				nameLeft, okLeft := keyLeft.(string)
+				nameRight, okRight := keyRight.(string)
+				if !okLeft || !okRight || nameLeft != nameRight {
+					return false, true
+				}
+				equal, ok := equalJSONTokens(left, right)
+				if !ok || !equal {
+					return equal, ok
+				}
+			}
+		case '[':
+			for {
+				itemLeft, errLeft := left.Token()
+				itemRight, errRight := right.Token()
+				if errLeft != nil || errRight != nil {
+					return false, false
+				}
+				if itemLeft == json.Delim(']') || itemRight == json.Delim(']') {
+					return itemLeft == json.Delim(']') && itemRight == json.Delim(']'), true
+				}
+				equal, ok := equalJSONToken(left, right, itemLeft, itemRight)
+				if !ok || !equal {
+					return equal, ok
+				}
+			}
+		default:
+			return false, true
+		}
+	case string:
+		valueRight, ok := tokenRight.(string)
+		return ok && valueLeft == valueRight, true
+	case json.Number:
+		valueRight, ok := tokenRight.(json.Number)
+		return ok && valueLeft.String() == valueRight.String(), true
+	case bool:
+		valueRight, ok := tokenRight.(bool)
+		return ok && valueLeft == valueRight, true
+	case nil:
+		return tokenRight == nil, true
+	default:
+		return false, true
+	}
+}
+
+func projectRelative(loom, target string) string {
+	root := filepath.Dir(loom)
+	rel, err := filepath.Rel(root, target)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return filepath.ToSlash(target)
+	}
+	return filepath.ToSlash(rel)
 }
 
 // sanitizeOpenCode strips the mcp section of an imported opencode.json or
@@ -1006,6 +1251,12 @@ func ApplyImport(r gitx.Runner, opts ImportOptions) (ImportResult, error) {
 	result.Agents = linked.Agents
 	result.Entries = linked.Entries
 	result.Warnings = append(result.Warnings, linked.Warnings...)
+	if len(plan.Skills) > 0 {
+		if warning := knowledgeSkillsAllWarning(loom, into); warning != nil {
+			result.Warnings = append(result.Warnings, *warning)
+		}
+	}
+	result.Warnings = dedupeWarnings(result.Warnings)
 	return result, nil
 }
 

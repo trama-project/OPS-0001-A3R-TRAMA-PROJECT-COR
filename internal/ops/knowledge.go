@@ -112,10 +112,13 @@ func knowledgeFindings(root string, manifest format.Manifest) []DoctorFinding {
 	if err != nil {
 		return nil
 	}
-	if len(names) > 1 {
-		if main, err := readKnowledge(loom, loompath.Main); err == nil &&
-			len(main.Skills) == 1 && main.Skills[0] == "*" {
-			findings = append(findings, DoctorFinding{Code: "W_KNOWLEDGE_SKILLS_ALL"})
+	for _, layer := range names {
+		if layer == loompath.Main {
+			continue
+		}
+		if warning := knowledgeSkillsAllWarning(loom, layer); warning != nil {
+			findings = append(findings, DoctorFinding{Code: warning.Code})
+			break
 		}
 	}
 	areas := []struct {
@@ -388,7 +391,11 @@ func AssignKnowledge(r gitx.Runner, root, repo, name string, policy urlnorm.Poli
 	}
 	result.Agents = linked.Agents
 	result.Entries = linked.Entries
-	result.Warnings = linked.Warnings
+	result.Warnings = append(result.Warnings, linked.Warnings...)
+	if warning := knowledgeSkillsAllWarning(loom, name); warning != nil {
+		result.Warnings = append(result.Warnings, *warning)
+	}
+	result.Warnings = dedupeWarnings(result.Warnings)
 	return result, nil
 }
 
@@ -591,7 +598,13 @@ func SetSkillSelection(r gitx.Runner, root, name, id string, enable bool, policy
 	}
 	result.Agents = linked.Agents
 	result.Entries = linked.Entries
-	result.Warnings = linked.Warnings
+	result.Warnings = append(result.Warnings, linked.Warnings...)
+	if enable {
+		if warning := knowledgeSkillsAllWarning(loom, name); warning != nil {
+			result.Warnings = append(result.Warnings, *warning)
+		}
+	}
+	result.Warnings = dedupeWarnings(result.Warnings)
 	return result, nil
 }
 

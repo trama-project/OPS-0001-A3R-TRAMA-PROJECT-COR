@@ -2,7 +2,7 @@
 name: cmd-trama-normalize
 description: Normalize everything imported into the loom to Trama's structure and remove the imported leftovers
 source: builtin
-version: 1.6.1
+version: 1.7.0
 ---
 # Normalize imported knowledge
 
@@ -68,7 +68,11 @@ an import with `--into` lives in its layer).
   `trama skill :add --knowledge "<k>" --from path <folder>`; do not copy them by
   hand.
 - MCP servers → `{{loom-absolute-path}}/knowledge/<k>/mcp/<name>.json` with
-  `${NAME}` references only.
+  `${NAME}` references only. In a v0.0.0 import the adapter MCP servers already
+  arrive there; only conflicts remain under `context/imported/`, to merge.
+- Permissions → `{{loom-absolute-path}}/knowledge/<k>/adapters/opencode/opencode.json`
+  (only `permission`). In a v0.0.0 import they already arrive in the layer;
+  only conflicts remain under `context/imported/`, to review and merge.
 - Documentation → `{{loom-absolute-path}}/documents/`; tools →
   `{{loom-absolute-path}}/tools/`.
 

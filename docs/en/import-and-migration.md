@@ -11,9 +11,11 @@
 
   Agent files go to `knowledge/main/context/imported/api/`; valid skills go to
   the pool. `.env`, keys, links and files over 100 MB are skipped with warnings.
-  `--clean yes` removes only tracked, unmodified copies that match the import,
-  with one scoped commit and the push lock. `ask` needs a terminal; otherwise it
-  keeps the files and warns.
+  `.mcp.json`, `opencode.json` and `opencode.jsonc` at the root are read for MCP
+  servers; an unreadable `opencode.json` is omitted with `W_MCP_INVALID` (its
+  path in `name`) and never copied. `--clean yes` removes only tracked,
+  unmodified copies that match the import, with one scoped commit and the push
+  lock. `ask` needs a terminal; otherwise it keeps the files and warns.
 
 - From a folder:
 
@@ -28,11 +30,29 @@
   `knowledge/main/`. Anything that cannot map is copied under
   `context/imported/<folder>/`.
 
+  In a v0.0.0 source the import also reads
+  `adapters/opencode/opencode.json`, `adapters/opencode/opencode.jsonc` and
+  `adapters/claude/.mcp.json` for MCP servers, after the root files. The
+  adapter's `permission` is written to
+  `knowledge/<layer>/adapters/opencode/opencode.json` with its rule order
+  preserved and warns `W_IMPORT_PERMISSIONS`; `$schema` is dropped. Other keys
+  (without `mcp` or `permission`) are copied under `context/imported/` with
+  `W_IMPORT_LEGACY_ADAPTER`. Existing files are never overwritten: identical
+  ones are skipped and different ones are conflicts that stay under
+  `context/imported/`.
+
 `--dry-run` prints the plan and writes nothing. `--clean` only applies to a repo
 source. The full guide is in
 `loom/documents/guides/MIGRATING-FROM-V0.md` in the loom. To adopt an existing
 project with its own repositories, see
 [adopting-existing-projects.md](adopting-existing-projects.md).
+
+## Skills in layers
+
+Importing skills into a layer while `main` still selects `"*"` warns
+`W_KNOWLEDGE_SKILLS_ALL`; the command continues. Use
+`trama skill :segregate --dry-run` to preview replacing the wildcard with the
+pool skills that no layer selects explicitly, then `trama skill :segregate`.
 
 ## Normalizing imported knowledge
 

@@ -91,12 +91,17 @@ Soluciones habituales:
 - `W_CANONICAL_INVALID` — consulta la ayuda del comando y los parámetros del mensaje.
 - `W_IMPORT_CLEANUP_SKIPPED` — consulta la ayuda del comando y los parámetros del mensaje.
 - `W_IMPORT_CONFLICT` — consulta la ayuda del comando y los parámetros del mensaje.
-- `W_IMPORT_LEGACY_ADAPTER` — consulta la ayuda del comando y los parámetros del mensaje.
+- `W_IMPORT_LEGACY_ADAPTER` — se importó como contexto un archivo de adaptador
+  legado (o las claves restantes de un `adapters/opencode/opencode.json` de
+  v0.0.0, listadas en `keys`) (`path`).
 - `W_IMPORT_LINK_SKIPPED` — consulta la ayuda del comando y los parámetros del mensaje.
 - `W_IMPORT_NOTHING` — consulta la ayuda del comando y los parámetros del mensaje.
 - `W_IMPORT_SECRET_SKIPPED` — consulta la ayuda del comando y los parámetros del mensaje.
 - `W_IMPORT_SKILL_INVALID` — consulta la ayuda del comando y los parámetros del mensaje.
 - `W_IMPORT_TOO_LARGE` — se omitió un archivo de más de 100 MB (`{path}`).
+- `W_IMPORT_PERMISSIONS` — se importaron permisos activos al adaptador de la
+  capa; revísalos. `path` es el destino relativo al proyecto
+  `loom/knowledge/<capa>/adapters/opencode/opencode.json`.
 - `W_LOCAL_EDIT` — consulta la ayuda del comando y los parámetros del mensaje.
 - `W_MIGRATE_PENDING` — consulta la ayuda del comando y los parámetros del mensaje.
 - `W_PUBLIC_REPO_PRIVATE_LOOM` — consulta la ayuda del comando y los parámetros del mensaje.
@@ -110,9 +115,18 @@ Soluciones habituales:
 
 - `E_MCP_UNKNOWN` - `mcp :enable` o `mcp :disable` nombra un servidor que no existe.
 - `E_MIGRATION_MCP_REPOS` - una definición MCP de formato 1 se limita a repositorios concretos (`{name}`, `{repos}`); crea una capa, mueve el archivo a `knowledge/<capa>/mcp/` y repite `project :migrate`.
-- `W_KNOWLEDGE_SKILLS_ALL` - (doctor) `main` selecciona todas las skills con `"*"`, así que las capas añadidas no pueden segregarlas.
+- `W_KNOWLEDGE_SKILLS_ALL` - `main` selecciona todas las skills con `"*"`.
+  Doctor lo informa cuando existen otras capas; asignar skills a otra capa
+  (`knowledge :import --into`, `skill :add --knowledge`, `skill :enable
+  --knowledge`, `knowledge :assign`) también avisa una vez sin bloquear. El
+  mensaje termina con `trama skill :segregate --dry-run`.
+- `W_KNOWLEDGE_LAYER_SKILLS_ALL` - `skill :segregate` encontró una capa con
+  `"*"` (`knowledge`); no aporta nombres explícitos y sigue recibiendo todo el
+  pool.
 - `W_MCP_EXE_MISSING` - (doctor) el comando del servidor local no está en `PATH`.
-- `W_MCP_INVALID` - se omitió una definición MCP canónica; mira `name` y `reason`.
+- `W_MCP_INVALID` - se omitió una definición MCP; mira `name` y `reason`. Si es
+  un `opencode.json` ilegible (raíz o adaptador), `name` es la ruta completa y el
+  archivo se omite, nunca se copia.
 - `W_MCP_MIGRATION_PENDING` - una definición MCP de formato 1 con una lista concreta de `repos` no se materializó; crea una capa, mueve el archivo y ejecuta `project :migrate` (`name`).
 - `W_MCP_UNTRUSTED` - un servidor local no se materializó hasta que el miembro confía en él.
 - `W_MCP_VAR_MISSING` - (doctor) una variable referenciada no esta definida; nunca se lee su valor.

@@ -438,7 +438,7 @@ func TestMCPImportConvertsValues(t *testing.T) {
 	}
 	repoDir := filepath.Join(root, "repos", "api")
 	write(t, repoDir, ".mcp.json", `{"mcpServers":{"posgrados-railway":{"command":"npx","args":["-y","server"],"env":{"MYSQL_HOST":"real-host","MYSQL_PASSWORD":"${EXISTING}"}}}}`)
-	write(t, repoDir, "opencode.json", `{"instructions":["AGENTS.md"],"mcp":{"servers":{"remote":{"type":"remote","url":"https://example.com/mcp","headers":{"Authorization":"Bearer literal"}}}}}`)
+	write(t, repoDir, "opencode.json", `{"instructions":["AGENTS.md"],"mcp":{"servers":{"remote":{"type":"remote","url":"https://user-literal:pass-literal@example.com/mcp","headers":{"Authorization":"Bearer literal"}}}}}`)
 
 	result, err := ops.ApplyImport(r, ops.ImportOptions{
 		Root: root, Source: "api", From: "repo", As: "knowledge", Clean: "no", URLPolicy: allowFile,
@@ -480,8 +480,52 @@ func TestMCPImportConvertsValues(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if strings.Contains(string(data), "real-host") || strings.Contains(string(data), "Bearer literal") {
+		if strings.Contains(string(data), "real-host") || strings.Contains(string(data), "Bearer literal") ||
+			strings.Contains(string(data), "user-literal") || strings.Contains(string(data), "pass-literal") {
 			t.Errorf("a literal MCP value reached %s", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Invalid JSON must never be copied to the loom, even when it has secrets.
+	if err := os.RemoveAll(filepath.Join(root, "loom", "knowledge", "main", "context", "imported", "api")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, repoDir, "opencode.json", `{"mcp":{"servers":{"remote":{"type":"remote","url":"https://user-literal:pass-literal@example.com/mcp","headers":{"Authorization":"Bearer literal"}}}}`)
+	broken, err := ops.ApplyImport(r, ops.ImportOptions{
+		Root: root, Source: "api", From: "repo", As: "knowledge", Clean: "no", URLPolicy: allowFile,
+	})
+	if err != nil {
+		t.Fatalf("ApplyImport broken opencode.json: %v", err)
+	}
+	foundInvalid := false
+	for _, warning := range broken.Warnings {
+		if warning.Code == ops.WMCPInvalid && warning.Params["name"] == "opencode.json" {
+			foundInvalid = true
+		}
+	}
+	if !foundInvalid {
+		t.Errorf("warnings = %+v, want W_MCP_INVALID with name opencode.json", broken.Warnings)
+	}
+	for _, entry := range broken.Plan.Entries {
+		if entry.Source == "opencode.json" {
+			t.Errorf("invalid opencode.json was planned: %+v", entry)
+		}
+	}
+	err = filepath.WalkDir(loomDir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if strings.Contains(string(data), "user-literal") || strings.Contains(string(data), "pass-literal") ||
+			strings.Contains(string(data), "Bearer literal") {
+			t.Errorf("a literal from invalid JSON reached %s", path)
 		}
 		return nil
 	})
