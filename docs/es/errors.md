@@ -16,7 +16,7 @@ Soluciones habituales:
 
 ## Códigos
 
-- `E_AGENT_ACTIVE` — consulta la ayuda del comando y los parámetros del mensaje.
+- `E_AGENT_ACTIVE` — `agent :add` encontró el agente ya activo en modo `{mode}` (un solo modo a la vez, `repo` o `project`). Ejecuta `trama agent :remove <agente>` y después `trama agent :add --mode <repo|project> <agente>` para cambiar su modo o sus repositorios.
 - `E_AGENT_NOT_ACTIVE` — consulta la ayuda del comando y los parámetros del mensaje.
 - `E_AGENT_NOT_DECLARED` — consulta la ayuda del comando y los parámetros del mensaje.
 - `E_AGENT_UNKNOWN` — consulta la ayuda del comando y los parámetros del mensaje.

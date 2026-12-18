@@ -21,6 +21,14 @@ leer. `--help --json` es `E_CLI_FLAG_CONFLICT`. `--version --json` devuelve
 
 `data` por orden (campos en `snake_case`; rutas con `/`):
 
+Toda lista en `data` es `[]` cuando está vacía, nunca `null`, también las listas
+anidadas. `mcp :list` siempre tiene `os[]` y `knowledge :import` siempre tiene
+`plan[]`. `warnings` está siempre presente, también en errores de ejecución y
+errores de uso (código 2), y es `[]` si no hay avisos; los errores nunca llevan
+`data`. El campo `repos` de un agente se omite cuando el agente cubre todos los
+repositorios (o corre en modo `project`), porque `[]` se leería como "ninguno";
+está presente cuando el agente nombra repositorios concretos.
+
 | Orden | `data` |
 |---|---|
 | `project :new` | `root`, `loom`, `remote_configured` |
@@ -45,8 +53,8 @@ leer. `--help --json` es `E_CLI_FLAG_CONFLICT`. `--version --json` devuelve
 | `loom :push` | `changes`, `subject`, `branch`, `remote`, `committed`, `pushed`, `up_to_date` |
 | `loom :pull` | `branch`, `updated`, `up_to_date`, `agents`, `entries`, `new_repos`, `removed_repos` |
 | `loom :relocate` | `url`, `from`, `repos[]`, `missing[]`, `changed`, `dry_run` |
-| `knowledge :import` | `source`, contadores, `mcp[]`, `mcp_vars[]`, `cleanup`, `committed`, `dry_run`, `plan[]` |
-| `knowledge :new` | `name`, `path`, `agents`, `entries` (re-materializados) |
+| `knowledge :import` | `source`, contadores, `mcp[]`, `mcp_vars[]`, `cleanup`, `cleanup_commit`, `dry_run`, `plan[]` |
+| `knowledge :new` | `name`, `path`, `repos[]`, `skills[]`, `agents`, `entries` (re-materializados) |
 | `knowledge :assign` | `repo`, `knowledge`, `agents`, `entries` |
 | `knowledge :list` | array de `name`, `path`, `repos[]`, `skills[]`, `commands`, `subagents`, `mcp` |
 | `knowledge :remove` | `knowledge`, `files[]`, `removed`, `cancelled`, `agents`, `entries` (con `--json` no se borra nada) |

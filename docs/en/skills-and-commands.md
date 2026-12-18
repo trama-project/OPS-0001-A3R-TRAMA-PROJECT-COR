@@ -35,8 +35,10 @@ Each driver translates it: Claude Code gets `name`, `description` and the
 `claude:` keys; OpenCode gets `description` and the `opencode:` keys, plus
 `mode: subagent` for subagents. A file with the same name under
 `loom/knowledge/main/adapters/<agent>/commands/` or `agents/` replaces the
-translation verbatim. Invalid frontmatter is skipped with
-`W_CANONICAL_INVALID` and does not break materialization.
+translation verbatim. In `adapters/<agent>/`, `README.md` (in any letter case)
+is documentation and is never loaded; the other `.md` files are instructions.
+Invalid frontmatter is skipped with `W_CANONICAL_INVALID` and does not break
+materialization.
 
 ## Loom path marker
 

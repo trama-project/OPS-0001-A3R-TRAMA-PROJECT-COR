@@ -1,5 +1,10 @@
 # Solución de problemas
 
+- **Cambiar el modo de un agente**: un agente tiene un solo modo a la vez,
+  `repo` o `project`. `agent :add` sobre un agente activo responde
+  `E_AGENT_ACTIVE` con su modo actual; quítalo con `trama agent :remove
+  <agente>` y vuelve a agregarlo con `trama agent :add --mode <repo|project>
+  <agente>`.
 - **Junctions y Modo para desarrolladores**: Trama prueba el soporte de enlaces
   una vez por comando. Si no está disponible usa `copy` y avisa
   `W_STRATEGY_FALLBACK`; no hace falta Modo para desarrolladores.

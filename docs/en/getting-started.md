@@ -120,6 +120,9 @@ trama project :doctor
 - **Migrating a v0.0.0 instance:** see
   [import-and-migration.md](import-and-migration.md) and the guide
   `loom/documents/guides/MIGRATING-FROM-V0.md` in the loom.
+- **Adopting an existing project:** see
+  [adopting-existing-projects.md](adopting-existing-projects.md) for the
+  pre-flight checklist, old pointers, imports and agent modes.
 - Imported commands and subagents start under
   `loom/knowledge/main/context/imported/`; move the ones you keep into
   `commands/` and `agents/`.

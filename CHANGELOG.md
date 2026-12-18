@@ -4,6 +4,42 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.2] - 2026-12-18
+
+Fixes README files loaded as agent instructions and JSON output of empty lists,
+and adds a guide for adopting existing projects.
+
+### Fixed
+
+- `README.md` (in any letter case) in `adapters/<agent>/` is documentation and
+  is no longer loaded as agent instructions in any layer or driver. Other `.md`
+  files are unchanged, and an exposed `README.md` under `documents/` is still
+  loaded because it was requested explicitly. **If a loom keeps agent
+  instructions in `adapters/<agent>/README.md`, rename that file** (for example
+  to `instructions.md`); otherwise it stops being loaded after upgrading.
+- `E_AGENT_ACTIVE` now reports the agent's current mode (`agent` and `mode`
+  parameters) and includes the commands to remove and re-add it in the other
+  mode. `agent :add` still does not change modes by itself and exit code 1 is
+  unchanged; long help for `agent :add` explains the one-mode rule.
+- With `--json`, empty lists are emitted as `[]` instead of `null`, including
+  nested lists (`mcp :list` `os` and `knowledge :import` `plan` are always
+  present), and `warnings` is always present as `[]` on successes, execution
+  errors and usage errors; errors still omit `data`. The `repos` field of an
+  agent is still omitted when it covers every repository.
+- With `--json`, `knowledge :import --into <layer>` and `skill :add --knowledge
+  <layer>` now write to that layer instead of silently using `main`; without
+  the modifier they keep using `main`.
+
+### Added
+
+- New guide `adopting-existing-projects.md` (English and Spanish) with a
+  pre-flight checklist, old pointers, project and repository creation, layers,
+  importing, MCP and skills caveats, normalization, publishing and cleanup,
+  agent modes, verification and a symptom/cause/solution table. Linked from the
+  READMEs, getting started and import and migration pages. Documentation
+  updated for `E_AGENT_ACTIVE`, changing an agent's mode, `README.md` in
+  adapters, JSON empty lists and `cleanup_commit`.
+
 ## [1.6.1] - 2026-12-18
 
 Fixes the misplaced global `--json` flag in examples and lets boolean modifiers

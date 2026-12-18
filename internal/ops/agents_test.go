@@ -1,6 +1,7 @@
 package ops_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -193,6 +194,87 @@ func TestAddAgentErrors(t *testing.T) {
 	}
 	_, err = ops.AddAgent(r, ops.AgentAddOptions{Root: root, Name: "opencode", URLPolicy: allowFile})
 	requireFailure(t, err, failure.CodeAgentNotDeclared, "error.agent.not_declared")
+}
+
+func TestAddAgentActiveReportsCurrentMode(t *testing.T) {
+	t.Parallel()
+	r := newRunnerWithHome(t, true)
+	root, _ := newAgentProject(t, r)
+	statePath := filepath.Join(root, ".trama", "state.json")
+
+	if _, err := ops.AddAgent(r, ops.AgentAddOptions{Root: root, Name: "claude", Mode: "repo", URLPolicy: allowFile}); err != nil {
+		t.Fatalf("AddAgent repo: %v", err)
+	}
+	stateBefore, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = ops.AddAgent(r, ops.AgentAddOptions{Root: root, Name: "claude", Mode: "project", URLPolicy: allowFile})
+	requireFailure(t, err, failure.CodeAgentActive, "error.agent.active")
+	var ferr *failure.Error
+	if !errors.As(err, &ferr) {
+		t.Fatalf("error type = %T", err)
+	}
+	if ferr.Params["agent"] != "claude" || ferr.Params["mode"] != "repo" {
+		t.Errorf("params = %v, want agent=claude mode=repo", ferr.Params)
+	}
+	stateAfter, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(stateAfter) != string(stateBefore) {
+		t.Errorf("state changed after E_AGENT_ACTIVE:\n%s\nwant:\n%s", stateAfter, stateBefore)
+	}
+	if _, err := os.Stat(filepath.Join(root, "repos", "api", "CLAUDE.md")); err != nil {
+		t.Errorf("repo materialization changed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "CLAUDE.md")); !os.IsNotExist(err) {
+		t.Errorf("project materialization was written: %v", err)
+	}
+
+	if _, err := ops.RemoveAgent(r, root, "claude"); err != nil {
+		t.Fatalf("RemoveAgent: %v", err)
+	}
+	if result, err := ops.AddAgent(r, ops.AgentAddOptions{Root: root, Name: "claude", Mode: "project", URLPolicy: allowFile}); err != nil {
+		t.Fatalf("AddAgent project after remove: %v", err)
+	} else if result.Mode != "project" {
+		t.Errorf("mode = %q, want project", result.Mode)
+	}
+	if _, err := os.Stat(filepath.Join(root, "CLAUDE.md")); err != nil {
+		t.Errorf("project materialization missing: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "repos", "api", "CLAUDE.md")); !os.IsNotExist(err) {
+		t.Errorf("repo materialization survived mode change: %v", err)
+	}
+
+	stateBefore, err = os.ReadFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = ops.AddAgent(r, ops.AgentAddOptions{Root: root, Name: "claude", Mode: "repo", URLPolicy: allowFile})
+	requireFailure(t, err, failure.CodeAgentActive, "error.agent.active")
+	if !errors.As(err, &ferr) {
+		t.Fatalf("error type = %T", err)
+	}
+	if ferr.Params["agent"] != "claude" || ferr.Params["mode"] != "project" {
+		t.Errorf("params = %v, want agent=claude mode=project", ferr.Params)
+	}
+	stateAfter, err = os.ReadFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(stateAfter) != string(stateBefore) {
+		t.Errorf("state changed after E_AGENT_ACTIVE:\n%s\nwant:\n%s", stateAfter, stateBefore)
+	}
+
+	if _, err := ops.RemoveAgent(r, root, "claude"); err != nil {
+		t.Fatalf("RemoveAgent: %v", err)
+	}
+	if result, err := ops.AddAgent(r, ops.AgentAddOptions{Root: root, Name: "claude", Mode: "repo", URLPolicy: allowFile}); err != nil {
+		t.Fatalf("AddAgent repo after remove: %v", err)
+	} else if result.Mode != "repo" {
+		t.Errorf("mode = %q, want repo", result.Mode)
+	}
 }
 
 func TestAddAgentMissingClone(t *testing.T) {

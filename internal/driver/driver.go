@@ -209,7 +209,8 @@ func instructionSources(d Driver, mode, loomDir string, set klayers.Set) (source
 	return sources, exposed, nil
 }
 
-// markdownFiles lists the .md files of dir in alphabetical order.
+// markdownFiles lists the .md files of dir in alphabetical order. README.md,
+// in any letter case, is documentation and is never loaded.
 func markdownFiles(dir string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -221,6 +222,9 @@ func markdownFiles(dir string) ([]string, error) {
 	var files []string
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.EqualFold(path.Ext(entry.Name()), ".md") {
+			continue
+		}
+		if strings.EqualFold(entry.Name(), "README.md") {
 			continue
 		}
 		files = append(files, filepath.Join(dir, entry.Name()))

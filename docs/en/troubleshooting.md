@@ -1,5 +1,9 @@
 # Troubleshooting
 
+- **Changing an agent's mode**: an agent has only one mode at a time, `repo` or
+  `project`. `agent :add` on an active agent answers `E_AGENT_ACTIVE` with its
+  current mode; remove it with `trama agent :remove <agent>` and add it again
+  with `trama agent :add --mode <repo|project> <agent>`.
 - **Junctions and Developer Mode**: Trama probes link support once per command.
   If links are not available it falls back to `copy` and warns
   `W_STRATEGY_FALLBACK`; Developer Mode is not required.

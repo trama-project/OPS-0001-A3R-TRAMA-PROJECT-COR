@@ -16,7 +16,7 @@ Common fixes:
 
 ## Codes
 
-- `E_AGENT_ACTIVE` — see the command help and the message parameters.
+- `E_AGENT_ACTIVE` — `agent :add` found the agent already active in `{mode}` (one mode at a time, `repo` or `project`). Run `trama agent :remove <agent>` and then `trama agent :add --mode <repo|project> <agent>` to change its mode or repositories.
 - `E_AGENT_NOT_ACTIVE` — see the command help and the message parameters.
 - `E_AGENT_NOT_DECLARED` — see the command help and the message parameters.
 - `E_AGENT_UNKNOWN` — see the command help and the message parameters.

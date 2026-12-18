@@ -127,7 +127,7 @@ var es = map[string]string{
 	"error.loom.diverged":                           "el loom divergió del remoto; recončílialo a mano",
 	"error.agent.not_declared":                      "el agente {agent} no está declarado en knowledge.json",
 	"error.agent.unknown":                           "agente desconocido: {agent}",
-	"error.agent.active":                            "el agente {agent} ya está activo",
+	"error.agent.active":                            `el agente {agent} ya está activo en modo {mode}; para cambiar el modo o los repositorios ejecuta "trama agent :remove {agent}" y después "trama agent :add --mode <repo|project> {agent}"`,
 	"error.agent.not_active":                        "el agente {agent} no está activo",
 	"error.skill.missing":                           "la skill {skill} no está en el pool del loom",
 	"error.skill.invalid":                           "skill no válida en {path}: SKILL.md necesita name y description",

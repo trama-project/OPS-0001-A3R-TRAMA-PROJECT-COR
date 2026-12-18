@@ -75,8 +75,8 @@ func AddAgent(r gitx.Runner, opts AgentAddOptions) (AgentAddResult, error) {
 	if !containsString(declared.Agents, opts.Name) {
 		return AgentAddResult{}, agentNotDeclared(opts.Name)
 	}
-	if _, ok := st.Agents[opts.Name]; ok {
-		return AgentAddResult{}, agentActive(opts.Name)
+	if state, ok := st.Agents[opts.Name]; ok {
+		return AgentAddResult{}, agentActive(opts.Name, state.Mode)
 	}
 
 	mode := opts.Mode
@@ -315,8 +315,9 @@ func agentNotDeclared(name string) *failure.Error {
 	return failure.New(failure.CodeAgentNotDeclared, "error.agent.not_declared", map[string]string{"agent": name})
 }
 
-func agentActive(name string) *failure.Error {
-	return failure.New(failure.CodeAgentActive, "error.agent.active", map[string]string{"agent": name})
+func agentActive(name, mode string) *failure.Error {
+	return failure.New(failure.CodeAgentActive, "error.agent.active",
+		map[string]string{"agent": name, "mode": mode})
 }
 
 func agentNotActive(name string) *failure.Error {

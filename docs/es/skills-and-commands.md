@@ -35,8 +35,10 @@ Cada driver lo traduce: Claude Code recibe `name`, `description` y las claves
 `claude:`; OpenCode recibe `description` y las claves `opencode:`, más
 `mode: subagent` en subagentes. Un archivo con el mismo nombre en
 `loom/knowledge/main/adapters/<agente>/commands/` o `agents/` reemplaza la
-traducción tal cual. El frontmatter inválido se omite con
-`W_CANONICAL_INVALID` y no rompe la materialización.
+traducción tal cual. En `adapters/<agente>/`, `README.md` (con cualquier
+combinación de mayúsculas) es documentación y nunca se carga; los demás `.md`
+son instrucciones. El frontmatter inválido se omite con `W_CANONICAL_INVALID` y
+no rompe la materialización.
 
 ## Marcador de ruta del loom
 

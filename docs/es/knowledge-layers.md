@@ -25,7 +25,8 @@ Para un repositorio cuya capa es `backend`, en este orden:
 
 - instrucciones: `main/AGENTS.md`, `main/adapters/<agente>/*.md`,
   `backend/AGENTS.md`, `backend/adapters/<agente>/*.md` y los archivos de
-  `expose` de ambos;
+  `expose` de ambos. Dentro de `adapters/<agente>/`, `README.md` (con cualquier
+  combinación de mayúsculas) es documentación y no se carga;
 - comandos y subagentes: la unión; si el mismo nombre existe en ambos, **gana la
   capa**;
 - servidores MCP: la unión de `knowledge/main/mcp/` y `knowledge/backend/mcp/`;

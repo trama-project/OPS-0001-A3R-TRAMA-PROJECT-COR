@@ -131,6 +131,36 @@ func TestHelpExamplesParse(t *testing.T) {
 	}
 }
 
+func TestAgentActiveMessageCommandsParse(t *testing.T) {
+	for _, lang := range []string{"en", "es"} {
+		msg := i18n.T(lang, "error.agent.active", map[string]string{"agent": "claude", "mode": "repo"})
+		msg = strings.ReplaceAll(msg, "<repo|project>", "repo")
+		var commands []string
+		for _, parts := range strings.Split(msg, `"`) {
+			if strings.HasPrefix(strings.TrimSpace(parts), "trama ") {
+				commands = append(commands, strings.TrimSpace(parts))
+			}
+		}
+		if len(commands) != 2 {
+			t.Fatalf("%s error.agent.active has %d quoted commands in %q, want 2", lang, len(commands), msg)
+		}
+		for _, command := range commands {
+			words, err := splitExampleWords(command)
+			if err != nil {
+				t.Errorf("%s %q: %v", lang, command, err)
+				continue
+			}
+			if len(words) == 0 || words[0] != "trama" {
+				t.Errorf("%s command %q does not start with trama", lang, command)
+				continue
+			}
+			if _, err := grammar.Parse(words[1:]); err != nil {
+				t.Errorf("%s command %q does not parse: %v", lang, command, err)
+			}
+		}
+	}
+}
+
 func TestHelpOutput(t *testing.T) {
 	env := envFrom(map[string]string{})
 	run := func(args ...string) string {

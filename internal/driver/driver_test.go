@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
+	klayers "github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/knowledge"
 )
 
 func writeFile(t *testing.T, dir, name, content string) {
@@ -125,6 +126,95 @@ func TestRenderEscapesSpaces(t *testing.T) {
 	}
 	if !strings.Contains(string(got), `"../../loom/documents/notes with space.md"`) {
 		t.Errorf("opencode content %q does not contain the unescaped path", got)
+	}
+}
+
+func TestMarkdownFilesSkipsReadme(t *testing.T) {
+	_, loom, repo := fixture(t)
+	writeFile(t, loom, "knowledge/main/adapters/claude/README.md", "# claude readme\n")
+	writeFile(t, loom, "knowledge/main/adapters/claude/readme.MD", "# claude readme lower\n")
+	writeFile(t, loom, "knowledge/main/adapters/opencode/README.md", "# opencode readme\n")
+	writeFile(t, loom, "knowledge/main/adapters/opencode/readme.MD", "# opencode readme lower\n")
+	writeFile(t, loom, "knowledge/backend/AGENTS.md", "# backend\n")
+	writeFile(t, loom, "knowledge/backend/adapters/claude/role.md", "# backend claude role\n")
+	writeFile(t, loom, "knowledge/backend/adapters/claude/README.md", "# backend claude readme\n")
+	writeFile(t, loom, "knowledge/backend/adapters/claude/readme.MD", "# backend claude readme lower\n")
+	writeFile(t, loom, "knowledge/backend/adapters/opencode/role.md", "# backend opencode role\n")
+	writeFile(t, loom, "knowledge/backend/adapters/opencode/README.md", "# backend opencode readme\n")
+	writeFile(t, loom, "knowledge/backend/adapters/opencode/readme.MD", "# backend opencode readme lower\n")
+	writeFile(t, loom, "documents/README.md", "# exposed readme\n")
+
+	k := knowledge()
+	k.Expose = format.Expose{Documents: []string{"README.md"}, Tools: []string{}}
+	set := klayers.Set{Layers: []klayers.Layer{
+		{Name: "main", Skills: []string{"*"}, Expose: format.Expose{Documents: []string{"README.md"}}},
+		{Name: "backend", Skills: []string{"*"}},
+	}}
+
+	for _, agent := range []string{"claude", "opencode"} {
+		d, ok := Lookup(agent)
+		if !ok {
+			t.Fatalf("driver %q not found", agent)
+		}
+		got, err := RenderInstructionsLayers(d, "repo", repo, loom, set)
+		if err != nil {
+			t.Fatalf("%s RenderInstructionsLayers: %v", agent, err)
+		}
+		text := string(got)
+		for _, unwanted := range []string{
+			"adapters/" + agent + "/README.md",
+			"adapters/" + agent + "/readme.MD",
+			"backend/adapters/" + agent + "/README.md",
+			"backend/adapters/" + agent + "/readme.MD",
+		} {
+			if strings.Contains(text, unwanted) {
+				t.Errorf("%s instructions include %q:\n%s", agent, unwanted, text)
+			}
+		}
+		if !strings.Contains(text, "knowledge/main/adapters/"+agent+"/role.md") {
+			t.Errorf("%s instructions miss main role.md:\n%s", agent, text)
+		}
+		if agent == "claude" && !strings.Contains(text, "knowledge/backend/adapters/claude/role.md") {
+			t.Errorf("claude instructions miss backend role.md:\n%s", text)
+		}
+		if agent == "opencode" && !strings.Contains(text, "knowledge/backend/adapters/opencode/role.md") {
+			t.Errorf("opencode instructions miss backend role.md:\n%s", text)
+		}
+		// The exposed documents/README.md is a requested document and stays loaded.
+		if !strings.Contains(text, "documents/README.md") {
+			t.Errorf("%s instructions miss exposed documents/README.md:\n%s", agent, text)
+		}
+		if agent == "claude" {
+			roleMain := strings.Index(text, "knowledge/backend/AGENTS.md")
+			adapter := strings.Index(text, "knowledge/backend/adapters/claude/role.md")
+			if roleMain < 0 || adapter < 0 || roleMain > adapter {
+				t.Errorf("claude layer order changed:\n%s", text)
+			}
+			mainRole := strings.Index(text, "knowledge/main/adapters/claude/role.md")
+			extra := strings.Index(text, "knowledge/main/adapters/claude/zz-extra.md")
+			if mainRole < 0 || extra < 0 || mainRole > extra {
+				t.Errorf("claude main order changed:\n%s", text)
+			}
+		}
+	}
+
+	// RenderInstructions uses main only; check the order stays stable there too.
+	d, _ := Lookup("claude")
+	mainOnly, err := RenderInstructions(d, "repo", repo, loom, k)
+	if err != nil {
+		t.Fatalf("RenderInstructions: %v", err)
+	}
+	text := string(mainOnly)
+	role := strings.Index(text, "knowledge/main/adapters/claude/role.md")
+	extra := strings.Index(text, "knowledge/main/adapters/claude/zz-extra.md")
+	if role < 0 || extra < 0 || role > extra {
+		t.Errorf("claude main order changed:\n%s", text)
+	}
+	if strings.Contains(text, "adapters/claude/README.md") || strings.Contains(text, "adapters/claude/readme.MD") {
+		t.Errorf("claude instructions include a README:\n%s", text)
+	}
+	if !strings.Contains(text, "documents/README.md") {
+		t.Errorf("claude instructions miss exposed documents/README.md:\n%s", text)
 	}
 }
 

@@ -71,6 +71,7 @@ trama agent :add --mode project claude
 - [Salida JSON](docs/es/json.md)
 - [Errores y avisos](docs/es/errors.md)
 - [Importar una instancia v0.0.0](docs/es/import-and-migration.md)
+- [Adoptar un proyecto existente](docs/es/adopting-existing-projects.md)
 - [Seguridad](docs/es/security.md)
 
 English: [README.md](README.md) and [docs/en/](docs/en/).

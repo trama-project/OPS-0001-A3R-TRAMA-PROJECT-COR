@@ -28,7 +28,9 @@
   Lo que no encaja se copia bajo `context/imported/<carpeta>/`.
 
 `--dry-run` imprime el plan y no escribe. `--clean` solo aplica a repo. La guía
-completa está en `loom/documents/guides/MIGRATING-FROM-V0.md` del loom.
+completa está en `loom/documents/guides/MIGRATING-FROM-V0.md` del loom. Para
+adoptar un proyecto existente con sus propios repositorios, consulta
+[adopting-existing-projects.md](adopting-existing-projects.md).
 
 ## Normalizar el conocimiento importado
 

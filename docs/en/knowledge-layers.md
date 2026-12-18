@@ -25,7 +25,8 @@ For a repository whose layer is `backend`, in this order:
 
 - instructions: `main/AGENTS.md`, `main/adapters/<agent>/*.md`,
   `backend/AGENTS.md`, `backend/adapters/<agent>/*.md`, then the `expose` files
-  of both;
+  of both. Inside `adapters/<agent>/`, `README.md` (in any letter case) is
+  documentation and is not loaded;
 - commands and subagents: the union; if the same name exists in both, the
   **layer wins**;
 - MCP servers: the union of `knowledge/main/mcp/` and `knowledge/backend/mcp/`;

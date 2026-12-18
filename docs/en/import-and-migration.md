@@ -30,7 +30,9 @@
 
 `--dry-run` prints the plan and writes nothing. `--clean` only applies to a repo
 source. The full guide is in
-`loom/documents/guides/MIGRATING-FROM-V0.md` in the loom.
+`loom/documents/guides/MIGRATING-FROM-V0.md` in the loom. To adopt an existing
+project with its own repositories, see
+[adopting-existing-projects.md](adopting-existing-projects.md).
 
 ## Normalizing imported knowledge
 

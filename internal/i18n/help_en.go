@@ -140,7 +140,7 @@ var helpEn = map[string]string{
 	"help.examples.repo.relocate": "trama repo :relocate --name api https://github.com/x/new-api\ntrama repo :relocate --name api https://git.example.com/team/api",
 	"help.related.repo.relocate":  "repo :add, loom :relocate, loom :push",
 
-	"help.long.agent.add":        "Activate an agent declared in knowledge.json.agents, materialize its files for the selected repositories and record it in the state.",
+	"help.long.agent.add":        "Activate an agent declared in knowledge.json.agents, materialize its files for the selected repositories and record it in the state. An agent has only one mode at a time; to change its mode or repositories, remove it with agent :remove and add it again with the desired mode.",
 	"help.arg.agent.add":         "Agent driver to activate (for example claude or opencode).",
 	"help.mod.agent.add.mode":    "Where the agent works: repo (inside each repository) or project (at the project root).",
 	"help.mod.agent.add.repos":   "Repositories that receive repo-mode materialization: a comma-separated list or all.",
