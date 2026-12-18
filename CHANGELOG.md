@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.6.1] - 2026-12-18
+## [1.6.2] - 2026-12-18
 
 Fixes the misplaced global `--json` flag in examples and lets boolean modifiers
 take their value as a separate token.
