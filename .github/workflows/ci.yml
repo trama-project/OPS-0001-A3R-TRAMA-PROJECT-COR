@@ -26,12 +26,22 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Install shell test dependencies (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zsh fish shellcheck
+
       - name: Vet
         run: go vet ./...
 
       - name: Test (Linux, full suite)
         if: matrix.os == 'ubuntu-latest'
         run: go test ./...
+
+      - name: Shellcheck install.sh (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        run: shellcheck install.sh
 
       - name: Test (Windows, representative subset)
         if: matrix.os == 'windows-latest'
@@ -140,15 +150,17 @@ jobs:
           set -eu
           install_dir="$(mktemp -d)"
           fake="$(mktemp -d)"
+          home_dir="$(mktemp -d)"
           printf '#!/bin/sh\necho fake\n' > "$fake/trama"
           chmod +x "$fake/trama"
-          output="$(PATH="$fake:$PATH" TRAMA_DOWNLOAD_BASE="$PWD/dist" TRAMA_INSTALL_DIR="${install_dir}" sh install.sh 2>&1)"
+          output="$(HOME="$home_dir" SHELL=/bin/bash PATH="$fake:$PATH" TRAMA_DOWNLOAD_BASE="$PWD/dist" TRAMA_INSTALL_DIR="${install_dir}" sh install.sh 2>&1)"
           printf '%s\n' "$output"
           printf '%s\n' "$output" | grep -q "another trama is earlier in PATH"
+          test -f "${home_dir}/.bashrc" && { echo "CI install unexpectedly touched .bashrc"; exit 1; } || true
           "${install_dir}/trama" --version
-          TRAMA_INSTALL_DIR="${install_dir}" sh install.sh --uninstall
+          HOME="$home_dir" SHELL=/bin/bash TRAMA_INSTALL_DIR="${install_dir}" sh install.sh --uninstall
           test ! -e "${install_dir}/trama"
-          if command -v shellcheck >/dev/null 2>&1; then shellcheck install.sh; fi
+          shellcheck install.sh
 
       - name: Test install.ps1 (pwsh)
         if: matrix.os == 'windows-latest'
@@ -157,17 +169,25 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $installDir = Join-Path $env:RUNNER_TEMP "trama-install-pwsh"
           $fakeDir = Join-Path $env:RUNNER_TEMP "trama-fake-pwsh"
-          New-Item -ItemType Directory -Force -Path $fakeDir | Out-Null
+          $profileDir = Join-Path $env:RUNNER_TEMP "trama-profile-pwsh"
+          New-Item -ItemType Directory -Force -Path $fakeDir, $profileDir | Out-Null
+          $profilePath = Join-Path $profileDir "Microsoft.PowerShell_profile.ps1"
+          Set-Content -LiteralPath $profilePath -Value "Write-Host keep" -Encoding ASCII
           Copy-Item -LiteralPath "dist\trama-windows-amd64.exe" -Destination (Join-Path $fakeDir "trama.exe") -Force
           $env:Path = "$fakeDir;$env:Path"
           $env:TRAMA_DOWNLOAD_BASE = (Resolve-Path "dist").Path
           $env:TRAMA_INSTALL_DIR = $installDir
+          $env:TRAMA_TEST_PROFILE = $profilePath
+          $env:TRAMA_TEST_PROFILE_PWSH = $profilePath
+          $env:TRAMA_TEST_PROFILE_PS51 = Join-Path $profileDir "ps51-not-used.ps1"
+          $env:CI = "true"
           $output = & ./install.ps1 *>&1 | Out-String
           Write-Host $output
           if ($output -notmatch "another trama is earlier in PATH") { throw "missing PATH warning" }
           if ($LASTEXITCODE -ne 0) { throw "install.ps1 exited $LASTEXITCODE" }
           $exe = Join-Path $installDir "trama.exe"
           if (-not (Test-Path $exe)) { throw "install.ps1 did not install the binary" }
+          if ((Get-Content -Raw -LiteralPath $profilePath).Contains("# >>> trama completion >>>")) { throw "CI install touched profile" }
           & $exe --version
           if ($LASTEXITCODE -ne 0) { throw "trama --version exited $LASTEXITCODE" }
           ./install.ps1 -Uninstall
@@ -180,17 +200,25 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $installDir = Join-Path $env:RUNNER_TEMP "trama-install-ps51"
           $fakeDir = Join-Path $env:RUNNER_TEMP "trama-fake-ps51"
-          New-Item -ItemType Directory -Force -Path $fakeDir | Out-Null
+          $profileDir = Join-Path $env:RUNNER_TEMP "trama-profile-ps51"
+          New-Item -ItemType Directory -Force -Path $fakeDir, $profileDir | Out-Null
+          $profilePath = Join-Path $profileDir "Microsoft.PowerShell_profile.ps1"
+          Set-Content -LiteralPath $profilePath -Value "Write-Host keep" -Encoding ASCII
           Copy-Item -LiteralPath "dist\trama-windows-amd64.exe" -Destination (Join-Path $fakeDir "trama.exe") -Force
           $env:Path = "$fakeDir;$env:Path"
           $env:TRAMA_DOWNLOAD_BASE = (Resolve-Path "dist").Path
           $env:TRAMA_INSTALL_DIR = $installDir
+          $env:TRAMA_TEST_PROFILE = $profilePath
+          $env:TRAMA_TEST_PROFILE_PS51 = $profilePath
+          $env:TRAMA_TEST_PROFILE_PWSH = Join-Path $profileDir "pwsh-not-used.ps1"
+          $env:CI = "true"
           $output = & ./install.ps1 *>&1 | Out-String
           Write-Host $output
           if ($output -notmatch "another trama is earlier in PATH") { throw "missing PATH warning" }
           if ($LASTEXITCODE -ne 0) { throw "install.ps1 exited $LASTEXITCODE" }
           $exe = Join-Path $installDir "trama.exe"
           if (-not (Test-Path $exe)) { throw "install.ps1 did not install the binary" }
+          if ((Get-Content -Raw -LiteralPath $profilePath).Contains("# >>> trama completion >>>")) { throw "CI install touched profile" }
           & $exe --version
           if ($LASTEXITCODE -ne 0) { throw "trama --version exited $LASTEXITCODE" }
           ./install.ps1 -Uninstall

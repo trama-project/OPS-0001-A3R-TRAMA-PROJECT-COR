@@ -22,6 +22,14 @@ bash:
 curl -fsSL https://raw.githubusercontent.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/main/install.sh | sh
 ```
 
+The installer asks whether to enable tab completion and, if you accept, adds a
+marked block to your shell profile (PowerShell 5.1/7 on Windows; bash, zsh or
+fish on Linux). Answering no, or setting `TRAMA_COMPLETION=no`, installs without
+touching the profile; without a terminal or in CI (default `ask`) it changes
+nothing and prints how to enable it. See
+[completion.md](completion.md) for details and the checks that can stop the
+installer without changing anything.
+
 ## 3. Create the project
 
 Run this outside any git repository.

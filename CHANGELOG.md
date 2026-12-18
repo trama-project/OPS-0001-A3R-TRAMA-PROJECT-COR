@@ -4,6 +4,79 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] - 2026-12-18
+
+Installers can enable tab completion with consent (ADR0004 [V2], SPEC 0.9.0).
+
+### Added
+
+- `install.ps1` and `install.sh` ask `Enable tab completion for <shell>? It
+  adds a marked block to <file>. [y/N]` before downloading. Enter keeps the
+  current state (`[Y/n]` when the block exists); an explicit no removes Trama's
+  block and continues. `TRAMA_COMPLETION=yes|no|ask` selects the mode; with
+  `ask` and no terminal or with `CI` defined the profile is untouched and the
+  installer prints how to enable completion. `TRAMA_VERSION` older than 1.5.0
+  does not offer completion; 1.5.0/1.5.1 warn about known Tab bugs.
+- The block sits between `# >>> trama completion >>>` and
+  `# <<< trama completion <<<`, is ASCII, calls the installed binary by its
+  quoted absolute path only when it exists, and requests the script from Trama
+  at each shell start. Reinstalling replaces it without duplicating; an
+  incomplete marker pair, an active manual `trama config :completion` line or a
+  pasted script produce warnings without deleting user content. Uninstall
+  removes only the block (or fish's own file).
+- Safe profile writes preserve bytes outside the block, encoding (UTF-8 with or
+  without BOM, UTF-16), line endings, permissions and symlinks, with a temporary
+  backup restored on failure.
+- Windows: the installer configures the running PowerShell 5.1/7 and the other
+  engine if installed; each is queried with `-NoProfile -NonInteractive` and a
+  cleared `PSModulePath`. It stops before downloading for restricted policies
+  (`Process` ignored), group policy or restricted language mode, UNC profiles,
+  downloaded profiles under `RemoteSigned`, and read-only/unwritable profiles
+  or folders, with the four-part message and exact command when one exists.
+- Linux: the shell comes from `$SHELL` (fallback `getent passwd`); bash edits
+  `~/.bashrc`, zsh uses `ZDOTDIR` and loads `compinit -i` only without
+  `compdef`, fish uses `conf.d/trama.fish` and leaves foreign files untouched.
+  It stops before downloading for sudo, foreign-owned or unwritable files or
+  folders, immutable/managed/read-only profiles and noexec install directories.
+  With an unsupported shell it warns and installs without completion. It also
+  warns when bash login files do not source `~/.bashrc`.
+- Tests (`internal/installer`): Windows PowerShell 5.1/7 harness and policy
+  rows; Linux bash/zsh/fish, dash, pty prompts through `curl | sh`, byte-exact
+  profile checks, encodings and symlinks, every blocking row with unchanged
+  files, and end-to-end new-shell completion (`:pull`, `:push`, `:relocate`).
+  CI installs zsh, fish and shellcheck on Ubuntu and runs `shellcheck
+  install.sh`.
+
+### Fixed
+
+- Windows: removing the block from a profile that only contained it leaves an
+  existing empty file instead of failing with a null byte array; existing
+  0-byte profiles and all four encodings are handled on reject and uninstall.
+- Windows: `. { irm … | iex }` runs the installer again; test harnesses use an
+  explicit `TRAMA_TEST_LOAD_ONLY` signal instead of the invocation name.
+- Windows: asking once when 5.1 and 7 are installed, naming both profile files;
+  query or profile-path failures only stop when completion was accepted and
+  otherwise warn and continue.
+- Windows: the current executable is taken from `$PSHOME` first, with the
+  process only as fallback, and engine-kind checks compare with parentheses.
+- Both installers: a failed write keeps the backup, reports its path and never
+  claims restoration when restore also failed; `install.sh` refuses to write
+  when the previous copy cannot be made.
+- Linux: an existing `rc` file only checks the file (owner, write permission and
+  read-only filesystem), not an unwritable parent folder; NixOS no longer blocks
+  editable profiles; `ZDOTDIR` is queried with `zsh -c` (covering `~/.zshenv`);
+  the `noexec` suggestion uses a different example folder and a self-contained
+  `curl … | sh` command mentioning execution and `PATH`.
+- Block messages are split into the four parts on separate lines, with the
+  exact command alone on its own line.
+
+### Docs
+
+- `README.md`, `README.es.md`, `docs/en|es/getting-started.md` and
+  `docs/en|es/completion.md` describe installer activation, non-interactive
+  modes and blocking checks. SPEC 0.9.0 (§6.7, §14, M16) and ADR0004 [V2] and
+  [V3].
+
 ## [1.5.2] - unreleased
 
 Fixes tab completion in PowerShell 5.1/7, bash, zsh and fish.

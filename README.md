@@ -35,6 +35,15 @@ Uninstall (bash):
 curl -fsSL https://raw.githubusercontent.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/main/install.sh | sh -s -- --uninstall
 ```
 
+The installers ask before enabling tab completion: `Enable tab completion for
+<shell>? It adds a marked block to <file>. [y/N]`. Answer yes to add a marked
+block to the profile, or no to skip it (an explicit no also removes Trama's
+block if present). Non-interactive installs change no profile and only print how
+to enable it; use `TRAMA_COMPLETION=yes|no|ask` to choose explicitly. Uninstall
+removes only the block. The binary itself never edits profiles. See
+[Tab completion and help](docs/en/completion.md) (also
+[en español](README.es.md#instalación)).
+
 ## Five-minute start
 
 ```bash

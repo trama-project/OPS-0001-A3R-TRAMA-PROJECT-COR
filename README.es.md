@@ -35,6 +35,15 @@ Desinstalar (bash):
 curl -fsSL https://raw.githubusercontent.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/main/install.sh | sh -s -- --uninstall
 ```
 
+Los instaladores preguntan antes de activar el autocompletado: `Enable tab
+completion for <shell>? It adds a marked block to <file>. [y/N]`. Responde sí
+para añadir un bloque marcado al perfil, o no para omitirlo (un no explícito
+también quita el bloque de Trama si existía). La instalación no interactiva no
+toca ningún perfil y solo explica cómo activarlo; usa
+`TRAMA_COMPLETION=yes|no|ask` para elegirlo explícitamente. Desinstalar quita
+solo el bloque. El binario nunca edita perfiles. Detalle en
+[Autocompletado y ayuda](docs/es/completion.md).
+
 ## Inicio en cinco minutos
 
 ```bash

@@ -22,6 +22,13 @@ bash:
 curl -fsSL https://raw.githubusercontent.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/main/install.sh | sh
 ```
 
+El instalador pregunta si quieres activar el autocompletado y, si aceptas,
+añade un bloque marcado a tu perfil de shell (PowerShell 5.1/7 en Windows;
+bash, zsh o fish en Linux). Responder no, o definir `TRAMA_COMPLETION=no`,
+instala sin tocar el perfil; sin terminal o con CI (por defecto `ask`) no
+cambia nada y muestra cómo activarlo. Detalle y comprobaciones que pueden
+detener el instalador sin cambiar nada en [completion.md](completion.md).
+
 ## 3. Crea el proyecto
 
 Ejecuta esto fuera de cualquier repositorio git.

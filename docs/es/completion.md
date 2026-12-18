@@ -4,12 +4,117 @@ Trama completa sujetos, `:acciones`, modificadores, valores enumerados y los
 nombres de repos, skills, capas, agentes, servidores MCP, builtins e idiomas de
 tu proyecto. Las rutas usan el completado nativo de tu shell.
 
-## Cargar el autocompletado en tu shell
+## Activar el autocompletado al instalar
 
-Instalar Trama no activa el autocompletado: el instalador solo deja `trama` en el
-`PATH`. Los scripts de registro van embebidos en el binario; Trama los imprime
-pero nunca edita tu perfil. Agrega la línea de tu shell una vez y abre una
-terminal nueva.
+Los instaladores `install.ps1` e `install.sh` ofrecen activar el autocompletado
+antes de descargar nada. Solo el instalador puede editar un perfil de shell, y
+solo con tu consentimiento mediante un bloque marcado; el binario `trama` sigue
+imprimiendo el script de registro pero nunca edita perfiles ni ejecuta shells.
+
+La pregunta es:
+
+```
+Enable tab completion for <shell>? It adds a marked block to <file>. [y/N]
+```
+
+- **Sí** añade (o actualiza) el bloque entre `# >>> trama completion >>>` y
+  `# <<< trama completion <<<`. El bloque llama al binario instalado por su ruta
+  absoluta entrecomillada, solo si existe, y pide a Trama el script de registro
+  actual en cada inicio de shell, para que se actualice con cada versión. No
+  copia el script.
+- **No** sigue con la instalación y quita el bloque de Trama si ya existía.
+  Nunca se borra lo que escribiste tú en el perfil.
+- **Enter** conserva el estado actual: `[y/N]` si no hay bloque, `[Y/n]` si ya
+  existe. Reinstalar reemplaza el bloque y nunca lo duplica. Con PowerShell 5.1
+  y 7 instalados hay una sola pregunta para la consola actual que nombra los dos
+  archivos de perfil; la respuesta se aplica al otro motor si su entorno lo
+  permite.
+- Si solo falta una marca, el perfil no se modifica y el instalador avisa. Si el
+  perfil ya tiene una línea activa con `trama config :completion`, no se agrega
+  el bloque y avisa; si pegaste el script completo
+  (`Register-ArgumentCompleter -Native -CommandName trama` o `_trama_complete`),
+  avisa de que puede estar desactualizado. Un no indica qué línea manual quitar,
+  pero nunca la borra.
+- Los bytes ajenos al bloque se conservan byte a byte, incluida la codificación
+  (UTF-8 con o sin BOM, UTF-16 en Windows), los finales de línea y los permisos.
+  Si el archivo es un enlace se escribe a través de él, sin reemplazarlo. Un
+  perfil que solo contenía el bloque queda como archivo vacío existente. Si
+  falla la escritura se conserva la copia temporal y se muestra su ruta; el
+  instalador solo dice que el perfil se restauró cuando la restauración tuvo
+  éxito. En Linux, si no se puede hacer la copia previa, no se escribe nada.
+
+### Instalación no interactiva
+
+Usa `TRAMA_COMPLETION=yes|no|ask` (por defecto `ask`; otro valor es error):
+
+- `yes` aplica las mismas comprobaciones que un sí interactivo y se detiene ante
+  un bloqueo.
+- `no` equivale a responder que no.
+- `ask` sin terminal o con `CI` definida no pregunta ni toca el perfil; muestra
+  cómo cargar el autocompletado a mano o cómo repetir con `TRAMA_COMPLETION=yes`.
+
+Con `TRAMA_VERSION` anterior a 1.5.0 no se ofrece el autocompletado; 1.5.0 y
+1.5.1 avisan de que Tab tiene fallos conocidos.
+
+### Qué puede detener el instalador
+
+Si una comprobación falla, no se instala ni cambia nada: ni binario, ni `PATH`,
+ni perfil. El mensaje tiene cuatro partes, una por línea: qué lo impide, que no
+cambió nada, el comando exacto solo en su línea (con su efecto) cuando existe, y
+cómo seguir (corregir y repetir el instalador, o instalar sin autocompletado
+respondiendo no o con `TRAMA_COMPLETION=no`). Si falla la consulta de un motor
+de PowerShell o de su ruta de perfil, el instalador solo se detiene cuando
+aceptaste el autocompletado; en los demás casos avisa y sigue instalando.
+
+En Windows el instalador configura el PowerShell que lo ejecuta (5.1 o 7) y
+también el otro motor si está instalado; un bloqueo en un motor que no usas solo
+es un aviso. Se detiene ante: `Restricted`/`AllSigned` en
+`CurrentUser`/`LocalMachine` o el valor por defecto `Restricted` (muestra
+`Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned`, que
+permite scripts y perfiles locales de ese usuario); directiva de grupo
+(`MachinePolicy`/`UserPolicy`) o modo de lenguaje restringido
+(AppLocker/WDAC; sin comando, consulta al administrador); perfil en ruta de
+red/UNC; perfil existente marcado como descargado de Internet con `RemoteSigned`
+(muestra `Unblock-File`); o perfil/carpeta de solo lectura, sin permiso de
+escritura o protegidos por «Acceso controlado a carpetas». La política `Process`
+(`-ExecutionPolicy Bypass`) se ignora porque solo afecta a la sesión del
+instalador. `cmd` no tiene autocompletado programable, así que se configura el
+PowerShell que ejecuta el instalador.
+
+En Linux la shell sale de `$SHELL` (respaldo `getent passwd`). `bash` edita
+`~/.bashrc`; `zsh` obtiene `ZDOTDIR` con `zsh -c` cuando zsh está instalado
+(así respeta un valor sin exportar de `~/.zshenv`, con respaldo a la variable de
+entorno y a `$HOME`), edita su `.zshrc` y carga `compinit -i` solo si falta
+`compdef` (para no duplicar Oh My Zsh ni un `compinit` existente); `fish` usa
+`${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d/trama.fish` (si existe sin la
+marca de Trama no se toca y se avisa); otra shell continúa sin autocompletado y
+avisa. Con `curl … | sh` la pregunta se lee de `/dev/tty`; si no se puede
+abrir, la instalación es no interactiva. Se detiene ante: archivo o carpeta `rc`
+sin permiso de escritura o de otro usuario (muestra el dueño y el comando
+`chown`/`chmod` exacto, sin ejecutarlo); si el `rc` ya existe solo se comprueban
+el dueño, el permiso y el sistema de archivos de solo lectura del propio
+archivo (una carpeta padre sin escritura para un enlace a dotfiles no bloquea),
+y la carpeta solo se comprueba cuando hay que crearlo; inmutable (`chattr +i`),
+enlace a `/nix/store` (Nix/Home Manager; un perfil editable normal en NixOS no
+se bloquea), o sistema de archivos de solo lectura (muestra la línea para tu
+gestor de configuración); `sudo` (`SUDO_USER` con uid 0; pide repetir sin
+`sudo`; root real en un contenedor continúa); y carpeta de instalación en un
+sistema `noexec` (se detecta con un script temporal propio; sugiere otra carpeta
+de ejemplo con un comando `curl … | sh` que define `TRAMA_INSTALL_DIR`, e indica
+que debe permitir ejecución y estar en el `PATH`). Si la carpeta no está en el
+`PATH`, se escribe el bloque y se mantiene el aviso actual; bash también avisa
+si el perfil de inicio (`~/.bash_profile`, `~/.bash_login` o `~/.profile`) no
+menciona `~/.bashrc`.
+
+SELinux, AppArmor o fapolicyd no se pueden anticipar sin ejecutar el binario: el
+bloque redirige los errores a `/dev/null` para no mostrarlos en cada terminal,
+pero si la ejecución está bloqueada el autocompletado no cargará. WSL es un
+entorno aparte: instala Trama también ahí.
+
+## Cargar el autocompletado a mano
+
+Si respondiste que no, usas una versión anterior o quieres cargarlo solo para
+una sesión, usa directamente los scripts embebidos:
 
 ### PowerShell (5.1 y 7)
 
@@ -36,9 +141,8 @@ Para conservarlo, pon esa misma línea en `$PROFILE` (o ejecuta
 eval "$(trama config :completion bash)"
 ```
 
-Agrega esa línea a `~/.bashrc` (Linux) o `~/.bash_profile` (macOS) para
-conservarlo. Si el archivo no existe, `touch ~/.bashrc` (o `~/.bash_profile`) lo
-crea.
+Agrega esa línea a `~/.bashrc` para conservarlo. Si el archivo no existe,
+`touch ~/.bashrc` lo crea.
 
 ### zsh
 
@@ -47,7 +151,9 @@ eval "$(trama config :completion zsh)"
 ```
 
 Agrega esa línea a `~/.zshrc`; si el archivo no existe, `touch ~/.zshrc` lo crea.
-El script usa `compdef` y `_describe`.
+El script usa `compdef` y `_describe`; ejecuta antes
+`autoload -Uz compinit && compinit -i` si tu configuración de zsh no carga
+`compinit`.
 
 ### fish
 
@@ -55,8 +161,9 @@ El script usa `compdef` y `_describe`.
 trama config :completion fish | source
 ```
 
-Agrega esa línea a `~/.config/fish/config.fish`. Si falta la carpeta, créala con
-`mkdir -p ~/.config/fish` (y crea `config.fish` si no existe).
+Agrega esa línea a `~/.config/fish/config.fish` (o deja que el instalador cree
+`~/.config/fish/conf.d/trama.fish`). Si falta la carpeta, créala con
+`mkdir -p ~/.config/fish`.
 
 ## Cómo funciona
 
