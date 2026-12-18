@@ -136,6 +136,20 @@ function Get-Download([string]$Base, [string]$Name, [string]$OutFile) {
     }
 }
 
+function Get-Sha256Hex([string]$Path) {
+    $algorithm = $null
+    $stream = $null
+    try {
+        $algorithm = [System.Security.Cryptography.SHA256]::Create()
+        $stream = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+        $bytes = $algorithm.ComputeHash($stream)
+        return ([System.BitConverter]::ToString($bytes) -replace '-', '').ToLowerInvariant()
+    } finally {
+        if ($null -ne $stream) { $stream.Dispose() }
+        if ($null -ne $algorithm) { $algorithm.Dispose() }
+    }
+}
+
 function Get-CompletionMode {
     $raw = [Environment]::GetEnvironmentVariable('TRAMA_COMPLETION')
     if ([string]::IsNullOrEmpty($raw)) { return 'ask' }
@@ -1166,7 +1180,14 @@ function Invoke-TramaInstall {
             $line = Get-Content -LiteralPath $SumsPath | Where-Object { $_ -match ("^[0-9a-fA-F]{64}\s+\*?" + [regex]::Escape($Name) + '$') } | Select-Object -First 1
             if (-not $line) { Fail "SHA256SUMS has no entry for $Name" }
             $expected = ($line -split '\s+')[0].ToLowerInvariant()
-            $actual = (Get-FileHash -LiteralPath $BinaryPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            try {
+                $actual = Get-Sha256Hex -Path $BinaryPath
+            } catch {
+                Fail "could not compute SHA-256 for ${Name}: $($_.Exception.Message)"
+            }
+            if (-not $actual) {
+                Fail "could not compute SHA-256 for ${Name}: empty digest"
+            }
             if ($actual -ne $expected) {
                 Remove-Item -LiteralPath $BinaryPath -Force -ErrorAction SilentlyContinue
                 Fail "checksum mismatch for $Name (expected $expected, got $actual)"

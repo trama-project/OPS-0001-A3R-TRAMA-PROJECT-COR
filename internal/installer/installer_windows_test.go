@@ -1633,6 +1633,282 @@ func TestWindowsR1SinglePromptForBothEngines(t *testing.T) {
 	}
 }
 
+func shadowedPSModulePath(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	moduleDir := filepath.Join(root, "Microsoft.PowerShell.Utility")
+	if err := os.MkdirAll(moduleDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `@{
+    ModuleVersion = '7.0.0'
+    GUID = '00000000-0000-0000-0000-000000000001'
+    Author = 'Trama test'
+    PowerShellVersion = '3.0'
+    CompatiblePSEditions = @('Core')
+    RootModule = 'Microsoft.PowerShell.Commands.Utility.dll'
+    CmdletsToExport = @('Write-Host', 'Write-Output', 'Select-Object', 'ConvertFrom-Json', 'Out-String', 'Invoke-Expression', 'New-Object', 'Add-Type')
+    FunctionsToExport = @('Get-FileHash')
+}`
+	writeFile(t, filepath.Join(moduleDir, "Microsoft.PowerShell.Utility.psd1"), []byte(manifest))
+	writeFile(t, filepath.Join(moduleDir, "Microsoft.PowerShell.Utility.psm1"), []byte("# simulated PowerShell 7 module\n"))
+	existing := os.Getenv("PSModulePath")
+	if existing == "" {
+		return root
+	}
+	return root + ";" + existing
+}
+
+func copyTestBinary(t *testing.T, dest string) {
+	t.Helper()
+	data := readFile(t, testBinPath)
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dest, data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func blockTextFor(target string) string {
+	escaped := strings.ReplaceAll(target, "'", "''")
+	return fmt.Sprintf("# >>> trama completion >>>\r\nif (Test-Path -LiteralPath '%s' -PathType Leaf) {\r\n    & '%s' config :completion powershell | Out-String | Invoke-Expression\r\n}\r\n# <<< trama completion <<<\r\n", escaped, escaped)
+}
+
+func TestWindowsR2InstallWithShadowedPSModulePath(t *testing.T) {
+	if _, err := exec.LookPath("powershell"); err != nil {
+		t.Skip("Windows PowerShell 5.1 not installed")
+	}
+	modulePath := shadowedPSModulePath(t)
+
+	t.Run("correct install", func(t *testing.T) {
+		dir := t.TempDir()
+		profile := filepath.Join(dir, "profile.ps1")
+		before := []byte("Write-Host keep\r\n")
+		writeFile(t, profile, before)
+		installDir := filepath.Join(dir, "install")
+		env := map[string]string{
+			"TRAMA_INSTALL_DIR":   installDir,
+			"TRAMA_DOWNLOAD_BASE": testDistDir,
+			"TRAMA_COMPLETION":    "no",
+			"TRAMA_TEST_PROFILE":  profile,
+			"CI":                  "true",
+			"PSModulePath":        modulePath,
+		}
+		out, code := runPSFile(t, "powershell", nil, env)
+		if code != 0 {
+			t.Fatalf("install.ps1 exited %d:\n%s", code, out)
+		}
+		if !fileExists(filepath.Join(installDir, "trama.exe")) {
+			t.Fatalf("binary not installed:\n%s", out)
+		}
+		if got := readFile(t, profile); !bytes.Equal(got, before) {
+			t.Errorf("profile changed:\n%q", got)
+		}
+	})
+
+	t.Run("bad checksum stops without binary or profile change", func(t *testing.T) {
+		badBase := t.TempDir()
+		copyTestBinary(t, filepath.Join(badBase, testBinName))
+		wrong := strings.Repeat("0", 64)
+		writeFile(t, filepath.Join(badBase, "SHA256SUMS"), []byte(wrong+"  "+testBinName+"\n"))
+		dir := t.TempDir()
+		profile := filepath.Join(dir, "profile.ps1")
+		before := []byte("Write-Host keep\r\n")
+		writeFile(t, profile, before)
+		installDir := filepath.Join(dir, "install")
+		env := map[string]string{
+			"TRAMA_INSTALL_DIR":   installDir,
+			"TRAMA_DOWNLOAD_BASE": badBase,
+			"TRAMA_COMPLETION":    "no",
+			"TRAMA_TEST_PROFILE":  profile,
+			"CI":                  "true",
+			"PSModulePath":        modulePath,
+		}
+		out, code := runPSFile(t, "powershell", nil, env)
+		if code != 1 {
+			t.Fatalf("bad checksum install exited %d, want 1:\n%s", code, out)
+		}
+		if !strings.Contains(out, "checksum mismatch") {
+			t.Errorf("missing checksum mismatch failure:\n%s", out)
+		}
+		if fileExists(filepath.Join(installDir, "trama.exe")) {
+			t.Errorf("binary installed despite bad checksum")
+		}
+		if got := readFile(t, profile); !bytes.Equal(got, before) {
+			t.Errorf("profile changed despite bad checksum:\n%q", got)
+		}
+	})
+
+	t.Run("uninstall", func(t *testing.T) {
+		dir := t.TempDir()
+		installDir := filepath.Join(dir, "install")
+		target := filepath.Join(installDir, "trama.exe")
+		copyTestBinary(t, target)
+		profile := filepath.Join(dir, "profile.ps1")
+		before := []byte("Write-Host keep\r\n")
+		writeFile(t, profile, append(append([]byte{}, before...), []byte(blockTextFor(target))...))
+		env := map[string]string{
+			"TRAMA_INSTALL_DIR":   installDir,
+			"TRAMA_DOWNLOAD_BASE": testDistDir,
+			"TRAMA_COMPLETION":    "no",
+			"TRAMA_TEST_PROFILE":  profile,
+			"CI":                  "true",
+			"PSModulePath":        modulePath,
+		}
+		out, code := runPSFile(t, "powershell", []string{"-Uninstall"}, env)
+		if code != 0 {
+			t.Fatalf("uninstall exited %d:\n%s", code, out)
+		}
+		if fileExists(target) {
+			t.Errorf("uninstall left binary")
+		}
+		if got := readFile(t, profile); !bytes.Equal(got, before) {
+			t.Errorf("uninstall did not restore profile:\nwant %q\ngot  %q", before, got)
+		}
+	})
+
+	t.Run("hashing failure throws and is not skipped", func(t *testing.T) {
+		missing := filepath.Join(t.TempDir(), "does-not-exist.bin")
+		command := fmt.Sprintf(`$ErrorActionPreference = 'Stop'
+$env:TRAMA_TEST_LOAD_ONLY = '1'
+. %s
+try {
+    $null = Get-Sha256Hex -Path %s
+    Write-Output 'NO_ERROR'
+    exit 2
+} catch {
+    Write-Output 'HASH_ERROR'
+}
+`, psQuote(filepath.Join(testRepoRoot, "install.ps1")), psQuote(missing))
+		out, code := runPSCommand(t, "powershell", command, map[string]string{
+			"CI":           "true",
+			"PSModulePath": modulePath,
+		})
+		if code != 0 {
+			t.Fatalf("hash failure harness exited %d:\n%s", code, out)
+		}
+		if !hasOutputLine(out, "HASH_ERROR") || strings.Contains(out, "NO_ERROR") {
+			t.Errorf("hashing failure was skipped or returned empty:\n%s", out)
+		}
+	})
+
+	t.Run("iex keeps process PSModulePath unchanged", func(t *testing.T) {
+		dir := t.TempDir()
+		profile := filepath.Join(dir, "profile.ps1")
+		before := []byte("Write-Host keep\r\n")
+		writeFile(t, profile, before)
+		installDir := filepath.Join(dir, "install")
+		command := fmt.Sprintf(`$before = $env:PSModulePath
+Get-Content -Raw -LiteralPath %s | Invoke-Expression
+if ($env:PSModulePath -ne $before) { [Console]::Error.WriteLine('PSModulePath changed'); exit 7 }
+`, psQuote(filepath.Join(testRepoRoot, "install.ps1")))
+		out, code := runPSCommand(t, "powershell", command, map[string]string{
+			"TRAMA_INSTALL_DIR":   installDir,
+			"TRAMA_DOWNLOAD_BASE": testDistDir,
+			"TRAMA_COMPLETION":    "no",
+			"TRAMA_TEST_PROFILE":  profile,
+			"CI":                  "true",
+			"PSModulePath":        modulePath,
+		})
+		if code != 0 {
+			t.Fatalf("iex install exited %d:\n%s", code, out)
+		}
+		if !fileExists(filepath.Join(installDir, "trama.exe")) {
+			t.Fatalf("iex install did not install binary:\n%s", out)
+		}
+		if strings.Contains(out, "PSModulePath changed") {
+			t.Errorf("installer changed process PSModulePath:\n%s", out)
+		}
+		if got := readFile(t, profile); !bytes.Equal(got, before) {
+			t.Errorf("profile changed:\n%q", got)
+		}
+	})
+}
+
+func TestWindowsR2CompletionWithShadowedPSModulePath(t *testing.T) {
+	if _, err := exec.LookPath("powershell"); err != nil {
+		t.Skip("Windows PowerShell 5.1 not installed")
+	}
+	modulePath := shadowedPSModulePath(t)
+	dir := t.TempDir()
+	installDir := filepath.Join(dir, "install")
+	target := filepath.Join(installDir, "trama.exe")
+	profile := filepath.Join(dir, "profile.ps1")
+	writeFile(t, profile, []byte("Write-Host keep\r\n"))
+	outInstall, code := psHarness(t, "powershell", winHarnessConfig{
+		Profile: profile, InstallDir: installDir, Completion: "yes",
+		ExtraEnv: map[string]string{"PSModulePath": modulePath},
+	})
+	if code != 0 || strings.Contains(outInstall, "trama install:") {
+		t.Fatalf("install under shadowed PSModulePath failed: %d\n%s", code, outInstall)
+	}
+	if !fileExists(target) {
+		t.Fatalf("binary not installed under shadowed PSModulePath")
+	}
+	if !strings.Contains(string(readFile(t, profile)), "# >>> trama completion >>>") {
+		t.Fatalf("profile block not added under shadowed PSModulePath:\n%s", readFile(t, profile))
+	}
+	harnessPath := filepath.Join(dir, "completion.ps1")
+	script := fmt.Sprintf(`$ErrorActionPreference = 'Stop'
+. %s
+$line = 'trama loom '
+$result = TabExpansion2 -inputScript $line -cursorColumn $line.Length
+Write-Output 'BLOCK_BEGIN'
+foreach ($m in @($result.CompletionMatches)) { Write-Output ([string]$m.CompletionText) }
+Write-Output 'BLOCK_END'
+& %s config :completion powershell | Out-String | Invoke-Expression
+$result = TabExpansion2 -inputScript $line -cursorColumn $line.Length
+Write-Output 'SCRIPT_BEGIN'
+foreach ($m in @($result.CompletionMatches)) { Write-Output ([string]$m.CompletionText) }
+Write-Output 'SCRIPT_END'
+`, psQuote(profile), psQuote(target))
+	writeFile(t, harnessPath, []byte(script))
+	cmd := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", harnessPath)
+	cmd.Env = envList(map[string]string{
+		"PATH":         installDir + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"PSModulePath": modulePath,
+		"TRAMA_LANG":   "en",
+	})
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("completion under shadowed PSModulePath failed: %v\n%s", err, out)
+	}
+	text := string(out)
+	sections := map[string][]string{}
+	current := ""
+	for _, line := range outputLines(text) {
+		switch line {
+		case "BLOCK_BEGIN":
+			current = "block"
+		case "BLOCK_END":
+			current = ""
+		case "SCRIPT_BEGIN":
+			current = "script"
+		case "SCRIPT_END":
+			current = ""
+		default:
+			if current != "" {
+				sections[current] = append(sections[current], strings.TrimSpace(line))
+			}
+		}
+	}
+	for _, section := range []string{"block", "script"} {
+		for _, want := range []string{":pull", ":push", ":relocate"} {
+			found := false
+			for _, got := range sections[section] {
+				if got == want {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Errorf("%s completion under shadowed PSModulePath missing %s: %v\noutput:\n%s", section, want, sections[section], text)
+			}
+		}
+	}
+}
+
 func TestWindowsEndToEndNewShellCompletion(t *testing.T) {
 	if _, err := exec.LookPath("powershell"); err != nil {
 		t.Skip("Windows PowerShell 5.1 not installed")

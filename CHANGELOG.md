@@ -49,6 +49,16 @@ Installers can enable tab completion with consent (ADR0004 [V2], SPEC 0.9.0).
 
 ### Fixed
 
+- Windows: `install.ps1` computes the download's SHA-256 with .NET
+  (`SHA256.Create()` over a `FileStream`, disposing both in `finally`) instead
+  of the `Get-FileHash` function. Windows PowerShell 5.1 launched through an
+  intermediate process can inherit PowerShell 7's `PSModulePath`, which shadows
+  `Microsoft.PowerShell.Utility` and makes `Get-FileHash` disappear; a hashing
+  failure now stops the install without skipping verification, and the process
+  `PSModulePath` is never modified. Regression tests run 5.1 with a simulated
+  PowerShell 7 module first in `PSModulePath` for correct install, bad checksum
+  and uninstall, keep the inherited path in all tests, and verify profile-block
+  and `config :completion powershell` completion in the same situation.
 - Windows: removing the block from a profile that only contained it leaves an
   existing empty file instead of failing with a null byte array; existing
   0-byte profiles and all four encodings are handled on reject and uninstall.
