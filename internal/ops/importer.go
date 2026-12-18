@@ -46,8 +46,6 @@ const (
 	WImportNothing        = "W_IMPORT_NOTHING"
 )
 
-const importMaxSize = 1 << 20
-
 var importRepoCandidates = []string{
 	"AGENTS.md", "CLAUDE.md", "GEMINI.md", "opencode.json", "opencode.jsonc", ".mcp.json",
 	".claude", ".opencode", ".agents", ".cursor/rules", ".cursorrules",
@@ -72,6 +70,9 @@ type ImportOptions struct {
 	Confirm     func([]string) (bool, error)
 	URLPolicy   urlnorm.Policy
 	Now         int64 // reserved for deterministic tests
+	// MaxFileSize overrides MaxFileSize while importing; tests inject a small
+	// limit. Zero uses MaxFileSize.
+	MaxFileSize int64
 }
 
 // ImportEntry is one planned file.
@@ -178,6 +179,9 @@ func PlanImport(r gitx.Runner, opts ImportOptions) (ImportPlan, error) {
 		}
 	}
 	opts.Into = into
+	if opts.MaxFileSize <= 0 {
+		opts.MaxFileSize = MaxFileSize
+	}
 
 	switch from {
 	case "repo":
@@ -229,7 +233,7 @@ func planRepoImport(r gitx.Runner, root string, opts ImportOptions) (ImportPlan,
 		if err != nil {
 			continue
 		}
-		if err := planRepoCandidate(r, &plan, repoDir, candidate, abs, info, importedRoot, excluded); err != nil {
+		if err := planRepoCandidate(r, &plan, repoDir, candidate, abs, info, importedRoot, excluded, opts.MaxFileSize); err != nil {
 			return ImportPlan{}, err
 		}
 	}
@@ -245,6 +249,7 @@ func planRepoCandidate(
 	info os.FileInfo,
 	importedRoot string,
 	excluded map[string]bool,
+	maxSize int64,
 ) error {
 	if linkfs.IsLink(info) {
 		plan.Warnings = append(plan.Warnings, importWarning(WImportLinkSkipped, rel))
@@ -252,7 +257,7 @@ func planRepoCandidate(
 	}
 	if info.IsDir() {
 		if skillRoot, id, ok := repoSkillDir(rel, abs); ok {
-			return planSkillDir(plan, rel, skillRoot, id, importedRoot)
+			return planSkillDir(plan, rel, skillRoot, id, importedRoot, maxSize)
 		}
 		return filepath.WalkDir(abs, func(p string, entry os.DirEntry, err error) error {
 			if err != nil {
@@ -268,7 +273,7 @@ func planRepoCandidate(
 					return filepath.SkipDir
 				}
 				if skillRoot, id, ok := repoSkillDir(childRel, p); ok {
-					if err := planSkillDir(plan, childRel, skillRoot, id, importedRoot); err != nil {
+					if err := planSkillDir(plan, childRel, skillRoot, id, importedRoot, maxSize); err != nil {
 						return err
 					}
 					return filepath.SkipDir
@@ -278,21 +283,21 @@ func planRepoCandidate(
 			if excluded[childRel] {
 				return nil
 			}
-			return addRepoFile(plan, repoDir, p, childRel, importedRoot)
+			return addRepoFile(plan, repoDir, p, childRel, importedRoot, maxSize)
 		})
 	}
 	if excluded[rel] {
 		return nil
 	}
-	return addRepoFile(plan, repoDir, abs, rel, importedRoot)
+	return addRepoFile(plan, repoDir, abs, rel, importedRoot, maxSize)
 }
 
-func addRepoFile(plan *ImportPlan, repoDir, abs, rel, importedRoot string) error {
+func addRepoFile(plan *ImportPlan, repoDir, abs, rel, importedRoot string, maxSize int64) error {
 	base := path.Base(rel)
 	if base == ".mcp.json" {
 		return nil
 	}
-	file, ok, warning := safeImportFile(abs, rel, "")
+	file, ok, warning := safeImportFile(abs, rel, maxSize)
 	if warning != nil {
 		plan.Warnings = append(plan.Warnings, *warning)
 		return nil
@@ -319,8 +324,8 @@ func addRepoFile(plan *ImportPlan, repoDir, abs, rel, importedRoot string) error
 	return nil
 }
 
-func planSkillDir(plan *ImportPlan, rel, abs, dirID, importedRoot string) error {
-	files, warnings := collectSafeTree(abs)
+func planSkillDir(plan *ImportPlan, rel, abs, dirID, importedRoot string, maxSize int64) error {
+	files, warnings := collectSafeTree(abs, maxSize)
 	plan.Warnings = append(plan.Warnings, warnings...)
 	valid := false
 	id := dirID
@@ -380,7 +385,7 @@ func planPathImport(r gitx.Runner, root string, opts ImportOptions, as string) (
 		if _, err := os.Stat(targetRoot); err == nil {
 			return ImportPlan{}, importExists(targetRoot)
 		}
-		files, warnings := collectSafeTree(source)
+		files, warnings := collectSafeTree(source, opts.MaxFileSize)
 		plan.Warnings = append(plan.Warnings, warnings...)
 		for _, file := range files {
 			file, ok, filterWarning := filterImportFile(file)
@@ -404,7 +409,7 @@ func planPathImport(r gitx.Runner, root string, opts ImportOptions, as string) (
 		if _, err := os.Stat(importedRoot); err == nil {
 			return ImportPlan{}, importExists(importedRoot)
 		}
-		files, warnings := collectSafeTree(source)
+		files, warnings := collectSafeTree(source, opts.MaxFileSize)
 		plan.Warnings = append(plan.Warnings, warnings...)
 		for _, file := range files {
 			file, ok, filterWarning := filterImportFile(file)
@@ -425,7 +430,7 @@ func planPathImport(r gitx.Runner, root string, opts ImportOptions, as string) (
 	if _, err := os.Stat(importedRoot); err == nil {
 		return ImportPlan{}, importExists(importedRoot)
 	}
-	files, warnings := collectSafeTree(source)
+	files, warnings := collectSafeTree(source, opts.MaxFileSize)
 	plan.Warnings = append(plan.Warnings, warnings...)
 	for _, file := range files {
 		file, ok, filterWarning := filterImportFile(file)
@@ -454,7 +459,7 @@ func planPathImport(r gitx.Runner, root string, opts ImportOptions, as string) (
 		plan.files = append(plan.files, importFile{source: file.source, target: target, rel: file.rel, hash: file.hash, data: file.data})
 		plan.Entries = append(plan.Entries, ImportEntry{Source: file.rel, Target: projectRel(target), Action: action})
 	}
-	if skills, err := planPathSkills(&plan, source, sourceName, loom, opts.Into); err != nil || skills {
+	if skills, err := planPathSkills(&plan, source, sourceName, loom, opts.Into, opts.MaxFileSize); err != nil || skills {
 		if err != nil {
 			return ImportPlan{}, err
 		}
@@ -463,7 +468,7 @@ func planPathImport(r gitx.Runner, root string, opts ImportOptions, as string) (
 	return plan, nil
 }
 
-func planPathSkills(plan *ImportPlan, source, sourceName, loom, into string) (bool, error) {
+func planPathSkills(plan *ImportPlan, source, sourceName, loom, into string, maxSize int64) (bool, error) {
 	dir := filepath.Join(source, "skills")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -480,7 +485,7 @@ func planPathSkills(plan *ImportPlan, source, sourceName, loom, into string) (bo
 		if _, err := os.Stat(filepath.Join(abs, "SKILL.md")); err != nil {
 			continue
 		}
-		files, warnings := collectSafeTree(abs)
+		files, warnings := collectSafeTree(abs, maxSize)
 		plan.Warnings = append(plan.Warnings, warnings...)
 		name, err := readSkillName(abs)
 		if err != nil || !format.SafeName(name) {
@@ -630,7 +635,7 @@ type safeFile struct {
 	data   []byte
 }
 
-func collectSafeTree(root string) ([]safeFile, []materialize.Warning) {
+func collectSafeTree(root string, maxSize int64) ([]safeFile, []materialize.Warning) {
 	var files []safeFile
 	var warnings []materialize.Warning
 	_ = filepath.WalkDir(root, func(p string, entry os.DirEntry, err error) error {
@@ -647,7 +652,7 @@ func collectSafeTree(root string) ([]safeFile, []materialize.Warning) {
 		if relErr != nil {
 			return nil
 		}
-		file, ok, warning := safeImportFile(p, filepath.ToSlash(rel), "")
+		file, ok, warning := safeImportFile(p, filepath.ToSlash(rel), maxSize)
 		if warning != nil {
 			warnings = append(warnings, *warning)
 			return nil
@@ -661,7 +666,10 @@ func collectSafeTree(root string) ([]safeFile, []materialize.Warning) {
 	return files, warnings
 }
 
-func safeImportFile(abs, rel, _ string) (safeFile, bool, *materialize.Warning) {
+func safeImportFile(abs, rel string, maxSize int64) (safeFile, bool, *materialize.Warning) {
+	if maxSize <= 0 {
+		maxSize = MaxFileSize
+	}
 	info, err := os.Lstat(abs)
 	if err != nil {
 		return safeFile{}, false, nil
@@ -677,7 +685,7 @@ func safeImportFile(abs, rel, _ string) (safeFile, bool, *materialize.Warning) {
 		w := importWarning(WImportSecretSkipped, rel)
 		return safeFile{}, false, &w
 	}
-	if info.Size() > importMaxSize {
+	if info.Size() > maxSize {
 		w := importWarning(WImportTooLarge, rel)
 		return safeFile{}, false, &w
 	}

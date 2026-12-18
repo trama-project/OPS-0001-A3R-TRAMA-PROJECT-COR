@@ -10,7 +10,7 @@
   ```
 
   Los archivos de agente van a `knowledge/main/context/imported/api/`; las
-  skills válidas al pool. `.env`, claves, enlaces y archivos de más de 1 MiB se
+  skills válidas al pool. `.env`, claves, enlaces y archivos de más de 100 MB se
   omiten con aviso. `--clean yes` quita solo copias versionadas, sin cambios y
   con el hash importado, con un commit acotado y push bajo candado. `ask`
   necesita terminal; si no la hay, conserva los archivos y avisa.

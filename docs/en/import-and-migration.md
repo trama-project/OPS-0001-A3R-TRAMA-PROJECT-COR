@@ -10,7 +10,7 @@
   ```
 
   Agent files go to `knowledge/main/context/imported/api/`; valid skills go to
-  the pool. `.env`, keys, links and files over 1 MiB are skipped with warnings.
+  the pool. `.env`, keys, links and files over 100 MB are skipped with warnings.
   `--clean yes` removes only tracked, unmodified copies that match the import,
   with one scoped commit and the push lock. `ask` needs a terminal; otherwise it
   keeps the files and warns.

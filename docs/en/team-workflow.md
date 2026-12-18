@@ -2,8 +2,8 @@
 
 - Publish loom changes with `trama loom :push`; receive them with
   `trama loom :pull`.
-- `loom :push` refuses secrets, commits only the loom and never forces. If the
-  remote is ahead it asks for `:pull`.
+- `loom :push` refuses secrets and changed files over 100 MB, commits only the
+  loom and never forces. If the remote is ahead it asks for `:pull`.
 - `loom :pull` refuses a dirty loom, validates the remote formats, fast-forwards
   only and re-materializes the agents. New repos are reported but not cloned;
   removed repos undo only their recorded materializations and keep the clone.

@@ -2,8 +2,8 @@
 
 - Publica cambios del loom con `trama loom :push`; recíbelos con
   `trama loom :pull`.
-- `loom :push` rechaza secretos, comitea solo el loom y nunca fuerza. Si el
-  remoto está adelantado pide `:pull`.
+- `loom :push` rechaza secretos y archivos cambiados de más de 100 MB, comitea
+  solo el loom y nunca fuerza. Si el remoto está adelantado pide `:pull`.
 - `loom :pull` rechaza un loom sucio, valida los formatos remotos, solo hace
   fast-forward y re-materializa los agentes. Los repos nuevos se avisan pero no
   se clonan; los quitados deshacen solo sus materializaciones y conservan el clon.

@@ -2,6 +2,7 @@ package ops
 
 import (
 	"context"
+	"os"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -22,6 +23,9 @@ type LoomPushOptions struct {
 	Root        string
 	Message     string
 	Interactive bool
+	// MaxFileSize overrides MaxFileSize for the size check; tests inject a
+	// small limit. Zero uses MaxFileSize.
+	MaxFileSize int64
 	// OnChanges runs after the change list is known and before the commit and
 	// the push; the CLI uses it to show the list first.
 	OnChanges func([]string)
@@ -78,6 +82,14 @@ func PushLoom(r gitx.Runner, opts LoomPushOptions) (LoomPushResult, error) {
 	if len(suspects) > 0 {
 		return result, failure.New(failure.CodeLoomSecretSuspect, "error.loom.secret_suspect",
 			map[string]string{"files": strings.Join(suspects, ", ")})
+	}
+	limit := opts.MaxFileSize
+	if limit <= 0 {
+		limit = MaxFileSize
+	}
+	if large := largeFiles(loom, changes, limit); len(large) > 0 {
+		return result, failure.New(failure.CodeLoomFileTooLarge, "error.loom.file_too_large",
+			map[string]string{"files": strings.Join(large, ", ")})
 	}
 
 	if opts.OnChanges != nil {
@@ -193,6 +205,31 @@ func secretSuspects(changes []string) []string {
 		}
 	}
 	return suspects
+}
+
+// largeFiles returns the changed or new loom files whose size exceeds limit.
+// It uses Lstat so links are never followed; deleted entries are already
+// excluded by loomChanges.
+func largeFiles(loom string, changes []string, limit int64) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, change := range changes {
+		names := []string{change}
+		if old, next, ok := strings.Cut(change, " -> "); ok {
+			names = []string{old, next}
+		}
+		for _, name := range names {
+			info, err := os.Lstat(filepath.Join(loom, filepath.FromSlash(name)))
+			if err != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			if info.Size() > limit && !seen[name] {
+				seen[name] = true
+				out = append(out, name)
+			}
+		}
+	}
+	return out
 }
 
 // remoteRef returns the ref that tracks the remote branch, preferring the

@@ -10,6 +10,7 @@ Common fixes:
 - `E_PROJECT_NOT_FOUND`: run commands inside a project root.
 - `E_MIGRATE_PENDING`: run `trama project :migrate` (after `trama loom :push` if the loom is dirty; `loom :push` only warns about pending migrations).
 - `E_LOOM_BEHIND`: run `trama loom :pull` before pushing.
+- `E_LOOM_FILE_TOO_LARGE`: `loom :push` found changed files over 100 MB (`{files}`); nothing was committed. Remove them from the loom or use Git LFS by yourself.
 - `E_GIT_IDENTITY`: configure `user.name` and `user.email`.
 - `E_IMPORT_EXISTS`: remove or rename `context/imported/<source>`.
 
@@ -57,6 +58,7 @@ Common fixes:
 - `E_LOOM_DIRTY` — see the command help and the message parameters.
 - `E_LOOM_DIVERGED` — see the command help and the message parameters.
 - `E_LOOM_NO_REMOTE` — see the command help and the message parameters.
+- `E_LOOM_FILE_TOO_LARGE` — `loom :push` found changed files over 100 MB (`{files}`); nothing was committed. Exit 1.
 - `E_LOOM_SECRET_SUSPECT` — see the command help and the message parameters.
 - `E_MIGRATE_BROKEN` — see the command help and the message parameters.
 - `E_MIGRATE_FAILED` — see the command help and the message parameters.
@@ -94,7 +96,7 @@ Common fixes:
 - `W_IMPORT_NOTHING` — see the command help and the message parameters.
 - `W_IMPORT_SECRET_SKIPPED` — see the command help and the message parameters.
 - `W_IMPORT_SKILL_INVALID` — see the command help and the message parameters.
-- `W_IMPORT_TOO_LARGE` — see the command help and the message parameters.
+- `W_IMPORT_TOO_LARGE` — a file over 100 MB was skipped (`{path}`).
 - `W_LOCAL_EDIT` — see the command help and the message parameters.
 - `W_MIGRATE_PENDING` — see the command help and the message parameters.
 - `W_PUBLIC_REPO_PRIVATE_LOOM` — see the command help and the message parameters.

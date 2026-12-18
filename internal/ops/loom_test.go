@@ -1,6 +1,7 @@
 package ops_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -190,5 +191,77 @@ func TestPushLoomSecretSuspect(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(loom, ".git", "refs", "heads", "main")); err == nil {
 		t.Error("a commit was created despite the secret")
+	}
+}
+
+func TestMaxFileSizeIs100MiB(t *testing.T) {
+	if ops.MaxFileSize != 100*1024*1024 {
+		t.Errorf("MaxFileSize = %d, want %d", ops.MaxFileSize, 100*1024*1024)
+	}
+}
+
+func TestPushLoomFileTooLarge(t *testing.T) {
+	t.Parallel()
+	r := newRunnerWithHome(t, true)
+	bare := newEmptyBare(t, r)
+	root := newLoomProject(t, r, bare)
+	if _, err := pushLoom(t, r, root, ops.LoomPushOptions{}); err != nil {
+		t.Fatalf("baseline PushLoom: %v", err)
+	}
+	loom := filepath.Join(root, "loom")
+	head := run(t, r, loom, "rev-parse", "HEAD")
+	write(t, loom, "documents/big.bin", "12345678901")
+
+	_, err := pushLoom(t, r, root, ops.LoomPushOptions{MaxFileSize: 10})
+	if !failure.Is(err, failure.CodeLoomFileTooLarge) {
+		t.Fatalf("PushLoom error = %v, want %s", err, failure.CodeLoomFileTooLarge)
+	}
+	var ferr *failure.Error
+	if !errors.As(err, &ferr) || ferr.Key != "error.loom.file_too_large" || !strings.Contains(ferr.Params["files"], "documents/big.bin") {
+		t.Errorf("failure = %+v", err)
+	}
+	if after := run(t, r, loom, "rev-parse", "HEAD"); after != head {
+		t.Errorf("HEAD changed from %s to %s", head, after)
+	}
+	if status := run(t, r, loom, "status", "--porcelain", "--untracked-files=all"); !strings.Contains(status, "documents/big.bin") {
+		t.Errorf("large file disappeared from status: %q", status)
+	}
+}
+
+func TestPushLoomFileAtLimitPushes(t *testing.T) {
+	t.Parallel()
+	r := newRunnerWithHome(t, true)
+	bare := newEmptyBare(t, r)
+	root := newLoomProject(t, r, bare)
+	if _, err := pushLoom(t, r, root, ops.LoomPushOptions{}); err != nil {
+		t.Fatalf("baseline PushLoom: %v", err)
+	}
+	write(t, filepath.Join(root, "loom"), "documents/fits.bin", "1234567890")
+
+	result, err := pushLoom(t, r, root, ops.LoomPushOptions{MaxFileSize: 10})
+	if err != nil {
+		t.Fatalf("PushLoom: %v", err)
+	}
+	if !result.Committed || !result.Pushed {
+		t.Errorf("result = %+v", result)
+	}
+}
+
+func TestPushLoomDeletedLargeFileDoesNotBlock(t *testing.T) {
+	t.Parallel()
+	r := newRunnerWithHome(t, true)
+	bare := newEmptyBare(t, r)
+	root := newLoomProject(t, r, bare)
+	loom := filepath.Join(root, "loom")
+	write(t, loom, "documents/old.bin", "12345678901234567890")
+	if _, err := pushLoom(t, r, root, ops.LoomPushOptions{}); err != nil {
+		t.Fatalf("baseline PushLoom: %v", err)
+	}
+	if err := os.Remove(filepath.Join(loom, "documents", "old.bin")); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := pushLoom(t, r, root, ops.LoomPushOptions{MaxFileSize: 10}); err != nil {
+		t.Fatalf("PushLoom after delete: %v", err)
 	}
 }

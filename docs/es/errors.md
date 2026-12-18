@@ -10,6 +10,7 @@ Soluciones habituales:
 - `E_PROJECT_NOT_FOUND`: ejecuta dentro de la raíz del proyecto.
 - `E_MIGRATE_PENDING`: ejecuta `trama project :migrate` (antes `trama loom :push` si el loom está sucio; `loom :push` solo avisa de las migraciones pendientes).
 - `E_LOOM_BEHIND`: ejecuta `trama loom :pull` antes de empujar.
+- `E_LOOM_FILE_TOO_LARGE`: `loom :push` encontró archivos cambiados de más de 100 MB (`{files}`); no se comiteó nada. Sácalos del loom o usa Git LFS por tu cuenta.
 - `E_GIT_IDENTITY`: configura `user.name` y `user.email`.
 - `E_IMPORT_EXISTS`: borra o renombra `context/imported/<fuente>`.
 
@@ -57,6 +58,7 @@ Soluciones habituales:
 - `E_LOOM_DIRTY` — consulta la ayuda del comando y los parámetros del mensaje.
 - `E_LOOM_DIVERGED` — consulta la ayuda del comando y los parámetros del mensaje.
 - `E_LOOM_NO_REMOTE` — consulta la ayuda del comando y los parámetros del mensaje.
+- `E_LOOM_FILE_TOO_LARGE` - `loom :push` encontró archivos cambiados de más de 100 MB (`{files}`); no se comiteó nada. Salida 1.
 - `E_LOOM_SECRET_SUSPECT` — consulta la ayuda del comando y los parámetros del mensaje.
 - `E_MIGRATE_BROKEN` — consulta la ayuda del comando y los parámetros del mensaje.
 - `E_MIGRATE_FAILED` — consulta la ayuda del comando y los parámetros del mensaje.
@@ -94,7 +96,7 @@ Soluciones habituales:
 - `W_IMPORT_NOTHING` — consulta la ayuda del comando y los parámetros del mensaje.
 - `W_IMPORT_SECRET_SKIPPED` — consulta la ayuda del comando y los parámetros del mensaje.
 - `W_IMPORT_SKILL_INVALID` — consulta la ayuda del comando y los parámetros del mensaje.
-- `W_IMPORT_TOO_LARGE` — consulta la ayuda del comando y los parámetros del mensaje.
+- `W_IMPORT_TOO_LARGE` — se omitió un archivo de más de 100 MB (`{path}`).
 - `W_LOCAL_EDIT` — consulta la ayuda del comando y los parámetros del mensaje.
 - `W_MIGRATE_PENDING` — consulta la ayuda del comando y los parámetros del mensaje.
 - `W_PUBLIC_REPO_PRIVATE_LOOM` — consulta la ayuda del comando y los parámetros del mensaje.

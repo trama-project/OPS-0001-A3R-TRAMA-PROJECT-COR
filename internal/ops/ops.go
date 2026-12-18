@@ -14,6 +14,10 @@ import (
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/urlnorm"
 )
 
+// MaxFileSize is the maximum size of a single file Trama imports into the loom
+// or commits in it: 100 MiB, GitHub's hard per-file limit.
+const MaxFileSize int64 = 100 * 1024 * 1024
+
 // ProjectNewOptions are the inputs of project :new.
 type ProjectNewOptions struct {
 	Name       string

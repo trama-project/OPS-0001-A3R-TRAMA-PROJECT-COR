@@ -13,6 +13,7 @@ import (
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/i18n"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/ops"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/urlnorm"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/version"
@@ -129,6 +130,23 @@ func TestJSONErrorsAndConflicts(t *testing.T) {
 	envelope, code = run("--json", "project", ":new", "x")
 	if code != 1 || envelope["ok"] != false {
 		t.Errorf("project :new outside a project = %v/%d", envelope, code)
+	}
+}
+
+func TestJSONErrorLoomFileTooLarge(t *testing.T) {
+	ferr := failure.New(failure.CodeLoomFileTooLarge, "error.loom.file_too_large",
+		map[string]string{"files": "documents/big.bin"})
+	if got := exitCode(ferr); got != 1 {
+		t.Errorf("exit code = %d, want 1", got)
+	}
+	for _, lang := range []string{"en", "es"} {
+		got := toJSONError(lang, ferr)
+		if got.Code != failure.CodeLoomFileTooLarge || got.Params["files"] != "documents/big.bin" {
+			t.Errorf("%s json error = %+v", lang, got)
+		}
+		if want := i18n.T(lang, ferr.Key, ferr.Params); got.Message != want {
+			t.Errorf("%s message = %q, want %q", lang, got.Message, want)
+		}
 	}
 }
 

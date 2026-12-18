@@ -150,13 +150,13 @@ func TestImportCleanupLiteralPathspecs(t *testing.T) {
 	root := newLoomProject(t, r, newEmptyBare(t, r))
 	api := newRepoWithFiles(t, r, map[string]string{
 		".claude/commands/a[1].md": "small\n",
-		".claude/commands/a1.md":   strings.Repeat("x", (1<<20)+1),
+		".claude/commands/a1.md":   strings.Repeat("x", 2048),
 	})
 	if _, err := ops.AddRepo(r, ops.AddRepoOptions{Root: root, Name: "api", URL: fileURL(api), URLPolicy: allowFile}); err != nil {
 		t.Fatal(err)
 	}
 	clone := filepath.Join(root, "repos", "api")
-	result := applyImport(t, r, root, ops.ImportOptions{Source: "api", From: "repo", Clean: "yes"})
+	result := applyImport(t, r, root, ops.ImportOptions{Source: "api", From: "repo", Clean: "yes", MaxFileSize: 1024})
 	if !result.CleanupCommit {
 		t.Fatalf("cleanup did not commit: %+v", result)
 	}

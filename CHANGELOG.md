@@ -4,6 +4,30 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.1] - 2026-12-18
+
+One 100 MB per-file limit shared by import and `loom :push`.
+
+### Changed
+
+- `knowledge :import` now skips files over 100 MB instead of 1 MiB
+  (`W_IMPORT_TOO_LARGE`); the limit is the single constant `MaxFileSize`
+  (100 MiB, GitHub's hard per-file limit).
+
+### Added
+
+- `loom :push` checks the size with `os.Lstat` (never following links) of every
+  changed or new loom file before `git add -A`. A file over 100 MB aborts
+  without committing with `E_LOOM_FILE_TOO_LARGE` (exit 1, `{files}`; also in
+  `--json`) and suggests removing it from the loom or using Git LFS on your
+  own. Deleted files do not count.
+
+### Docs
+
+- SPEC 0.8.1 (§6.2 `loom :push`, §10 import, error and warning tables, M15),
+  `docs/en|es/{commands,errors,import-and-migration,team-workflow}.md`, this
+  section.
+
 ## [1.5.0] - 2026-12-18
 
 Tab completion and detailed CLI help (ADR0004).

@@ -184,8 +184,11 @@ func TestImportPathSkipsSecretsAndLarge(t *testing.T) {
 	source := filepath.Join(t.TempDir(), "data")
 	write(t, source, "AGENTS.md", "# x\n")
 	write(t, source, "context/.env", "SECRET=1\n")
-	write(t, source, "context/big.bin", strings.Repeat("x", (1<<20)+1))
-	plan := planImport(t, r, root, ops.ImportOptions{Source: source, From: "path"})
+	write(t, source, "context/fits.txt", "12345678")
+	write(t, source, "context/big.bin", "123456789")
+	const limit = 8
+	opts := ops.ImportOptions{Source: source, From: "path", MaxFileSize: limit}
+	plan := planImport(t, r, root, opts)
 	actions := map[string]string{}
 	for _, entry := range plan.Entries {
 		actions[entry.Source] = entry.Action
@@ -196,11 +199,26 @@ func TestImportPathSkipsSecretsAndLarge(t *testing.T) {
 	if _, ok := actions["context/big.bin"]; ok {
 		t.Error("the large file appears in the plan")
 	}
-	applyImport(t, r, root, ops.ImportOptions{Source: source, From: "path"})
+	if got := actions["context/fits.txt"]; got != ops.ImportCopy {
+		t.Errorf("file at the limit action = %q, want %q", got, ops.ImportCopy)
+	}
+	foundWarning := false
+	for _, warning := range plan.Warnings {
+		if warning.Code == ops.WImportTooLarge && warning.Params["path"] == "context/big.bin" {
+			foundWarning = true
+		}
+	}
+	if !foundWarning {
+		t.Errorf("missing %s warning for context/big.bin: %+v", ops.WImportTooLarge, plan.Warnings)
+	}
+	applyImport(t, r, root, opts)
 	for _, rel := range []string{".env", "big.bin"} {
 		if _, err := os.Stat(filepath.Join(root, "loom", "knowledge", "main", "context", filepath.FromSlash(rel))); !os.IsNotExist(err) {
 			t.Errorf("%s was imported", rel)
 		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "loom", "knowledge", "main", "context", "fits.txt")); err != nil {
+		t.Errorf("file at the limit was not imported: %v", err)
 	}
 }
 

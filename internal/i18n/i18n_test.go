@@ -162,6 +162,7 @@ func TestRequiredKeysExist(t *testing.T) {
 		"warn.import.nothing",
 		"error.loom.no_remote",
 		"error.loom.secret_suspect",
+		"error.loom.file_too_large",
 		"error.loom.behind",
 		"error.loom.dirty",
 		"error.loom.diverged",

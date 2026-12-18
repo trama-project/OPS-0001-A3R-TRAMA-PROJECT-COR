@@ -60,6 +60,7 @@ const (
 	CodeRepoMissing        = "E_REPO_MISSING"
 	CodeLoomNoRemote       = "E_LOOM_NO_REMOTE"
 	CodeLoomSecretSuspect  = "E_LOOM_SECRET_SUSPECT"
+	CodeLoomFileTooLarge   = "E_LOOM_FILE_TOO_LARGE"
 	CodeLoomBehind         = "E_LOOM_BEHIND"
 	CodeLoomDirty          = "E_LOOM_DIRTY"
 	CodeLoomDiverged       = "E_LOOM_DIVERGED"

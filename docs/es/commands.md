@@ -34,7 +34,10 @@ Los ejemplos indican el shell: **PowerShell** o **bash**.
 - `loom :pull` — trae el loom y re-materializa los agentes.
 - `loom :push` - comitea y publica el loom. `--message <texto>`.
   Las migraciones pendientes se muestran como aviso y no bloquean el push;
-  ejecuta `project :migrate` después y vuelve a publicar.
+  ejecuta `project :migrate` después y vuelve a publicar. Antes de comitear
+  rechaza archivos cambiados de más de 100 MB (`E_LOOM_FILE_TOO_LARGE`) y
+  archivos que parecen secretos (`E_LOOM_SECRET_SUSPECT`); sácalos o usa Git LFS
+  por tu cuenta. Los archivos borrados no bloquean el push.
 - `loom :relocate <url>` - cambia el origen del loom y reescribe los pointers; reanudable. `--dry-run`, `--from <url-vieja>` cuando el origin ya es la URL nueva.
 
 ## repo
