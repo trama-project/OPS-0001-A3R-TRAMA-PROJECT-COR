@@ -255,6 +255,11 @@ func TestWindowsRelativeCustomInstallDirIsAbsolute(t *testing.T) {
 		t.Run(shell, func(t *testing.T) {
 			scriptPath := filepath.Join(testRepoRoot, "install.ps1")
 			dir := t.TempDir()
+			var err error
+			// Expand 8.3 short paths (e.g. RUNNER~1) because PowerShell resolves the long form.
+			if dir, err = filepath.EvalSymlinks(dir); err != nil {
+				t.Fatalf("resolve temporary dir: %v", err)
+			}
 			relative := "relative-install"
 			command := fmt.Sprintf(`$ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath %s

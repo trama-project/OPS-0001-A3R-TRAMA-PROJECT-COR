@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -30,14 +31,21 @@ func TestMCPAddCLITextJSONAndErrors(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("mcp :add = %q/%q/%d", stdout, stderr, code)
 	}
+	setCommand, otherSetCommand := "read -rsp 'API_TOKEN: ' v", "Read-Host"
+	if runtime.GOOS == "windows" {
+		setCommand, otherSetCommand = "$v = Read-Host 'API_TOKEN'; [Environment]::SetEnvironmentVariable('API_TOKEN', $v, 'User')", "read -rsp"
+	}
 	for _, want := range []string{
 		"mcpServers", "db", "loom/knowledge/main/mcp/db.json",
-		"DB_NAME", "DB_HOST", "localhost", "API_TOKEN", "read -rsp 'API_TOKEN: ' v",
+		"DB_NAME", "DB_HOST", "localhost", "API_TOKEN", setCommand,
 		"trama agent :add <agent>",
 	} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("add output missing %q:\n%s", want, stdout)
 		}
+	}
+	if strings.Contains(stdout, otherSetCommand) {
+		t.Errorf("add output included the other system's command %q:\n%s", otherSetCommand, stdout)
 	}
 	if strings.Contains(stdout+stderr, "sekrit") {
 		t.Error("add output leaked the default value")
@@ -156,14 +164,21 @@ func TestMCPAddFromFileAndTerminalChoice(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "loom", "knowledge", "main", "mcp", "first.json")); !os.IsNotExist(err) {
 		t.Error("first block was written too")
 	}
-	// Interactive paste prints the Ctrl+D hint (on non-Windows) and terminates at closing braces.
+	// Interactive paste prints the end-of-input hint for the current platform and terminates at closing braces.
 	setCLIStdin(t, true, "{\"mcpServers\":{\"pasted\":{\"command\":\"npx\"}}}\n{\"left\":1}\n")
 	stdout, stderr, code = run("mcp", ":add")
 	if code != 0 {
 		t.Fatalf("pasted add = %q/%q/%d", stdout, stderr, code)
 	}
-	if !strings.Contains(stderr, "Ctrl+D") {
+	hint, otherHint := "Ctrl+D", "Ctrl+Z"
+	if runtime.GOOS == "windows" {
+		hint, otherHint = "Ctrl+Z followed by Enter", "Ctrl+D"
+	}
+	if !strings.Contains(stderr, hint) {
 		t.Errorf("hint missing: %q", stderr)
+	}
+	if strings.Contains(stderr, otherHint) {
+		t.Errorf("hint included the other platform's text %q: %q", otherHint, stderr)
 	}
 	if _, err := os.Stat(filepath.Join(root, "loom", "knowledge", "main", "mcp", "pasted.json")); err != nil {
 		t.Error("pasted block was not written")
