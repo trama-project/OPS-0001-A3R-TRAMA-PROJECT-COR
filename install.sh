@@ -472,6 +472,8 @@ check_path_profile_target() {
   return 0
 }
 
+# The printed line is literal profile text: $HOME and $PATH must stay unexpanded.
+# shellcheck disable=SC2016
 default_path_line() {
   case "$shell_name" in
     fish) printf '%s' 'set -gx PATH "$HOME/.local/bin" $PATH' ;;
@@ -495,6 +497,8 @@ path_target_for_shell() {
   esac
 }
 
+# The written lines are literal profile text: $HOME and $PATH must stay unexpanded.
+# shellcheck disable=SC2016
 build_path_block() {
   case "$shell_name" in
     bash|zsh)
@@ -612,11 +616,15 @@ show_custom_path_command() {
       scp_dir="$(escape_double_quoted "$install_dir")"
       scp_inner="export PATH=\"$scp_dir:\$PATH\""
       scp_quoted="$(quote_sh "$scp_inner")"
+      # Literal ~ is part of the command printed for the user's shell to expand.
+      # shellcheck disable=SC2088
       scp_profile='~/.bashrc'
       if [ "$shell_name" = 'zsh' ]; then
         if [ -n "$profile_file" ] && [ "$profile_file" != "$HOME/.zshrc" ]; then
           scp_profile="$(quote_if_needed "$profile_file")"
         else
+          # Literal ~ is part of the command printed for the user's shell to expand.
+          # shellcheck disable=SC2088
           scp_profile='~/.zshrc'
         fi
       fi
@@ -873,6 +881,8 @@ resolve_release_pins() {
       case "$r_row" in
         ''|\#*) continue ;;
       esac
+      # Word splitting this release table row into its nine columns is intended.
+      # shellcheck disable=SC2086
       set -- $r_row
       [ "$#" -eq 9 ] || fail "invalid release table row: $r_row"
       r_row_version="$1"
@@ -900,6 +910,8 @@ EOF
         case "$r_row" in
           ''|\#*) continue ;;
         esac
+        # Word splitting this release table row into its nine columns is intended.
+        # shellcheck disable=SC2086
         set -- $r_row
         if [ "${1:-}" = "$requested_version" ]; then
           requested_row="$r_row"
@@ -914,6 +926,8 @@ EOF
       fail "TRAMA_VERSION $requested_version is not in the release table; nothing was installed or changed."
     fi
     if [ "$resolve_pinned" = 'yes' ] && [ -z "$selected_row" ]; then
+      # Word splitting this release table row into its nine columns is intended.
+      # shellcheck disable=SC2086
       set -- $requested_row
       fail "TRAMA_VERSION $requested_version is in the release table (family $2; loom $3, knowledge $4, mcp $5, pointer $6, state $7, ledger $8, config $9) and does not satisfy the requested pins; nothing was installed or changed."
     fi
@@ -934,6 +948,8 @@ EOF
       fi
       fail "no release satisfies the requested pins ($req_parts); nothing was installed or changed."
     fi
+    # Word splitting this release table row into its nine columns is intended.
+    # shellcheck disable=SC2086
     set -- $selected_row
     resolve_version="$1"
     resolve_announcement="Selected Trama $1 (family $2): loom $3, knowledge $4, mcp $5, pointer $6, state $7, ledger $8, config $9"
