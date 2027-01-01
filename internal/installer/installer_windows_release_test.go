@@ -20,12 +20,12 @@ func TestWindowsVersionPinResolutionAndErrors(t *testing.T) {
 				env    map[string]string
 				expect string
 			}{
-				{"family cherenkov", map[string]string{"TRAMA_FAMILY": "cherenkov"}, "2.0.0"},
+				{"family cherenkov", map[string]string{"TRAMA_FAMILY": "cherenkov"}, "2.1.0"},
 				{"family legacy", map[string]string{"TRAMA_FAMILY": "LeGaCy"}, "1.7.0"},
 				{"loom 2", map[string]string{"TRAMA_FORMATS": "loom=2"}, "1.7.0"},
-				{"loom 1", map[string]string{"TRAMA_FORMATS": "loom=1"}, "2.0.0"},
+				{"loom 1", map[string]string{"TRAMA_FORMATS": "loom=1"}, "2.1.0"},
 				{"legacy dash pin", map[string]string{"TRAMA_FORMATS": "loom=-2"}, "1.7.0"},
-				{"named cherenkov pin", map[string]string{"TRAMA_FORMATS": "loom=cherenkov-1"}, "2.0.0"},
+				{"named cherenkov pin", map[string]string{"TRAMA_FORMATS": "loom=cherenkov-1"}, "2.1.0"},
 				{"family and format narrow", map[string]string{"TRAMA_FAMILY": "legacy", "TRAMA_FORMATS": "loom=1"}, "1.2.1"},
 				{"trailing comma", map[string]string{"TRAMA_FORMATS": "loom=2,"}, "1.7.0"},
 				{"version and family agree", map[string]string{"TRAMA_VERSION": "v1.7.0", "TRAMA_FAMILY": "legacy"}, "1.7.0"},
@@ -158,7 +158,7 @@ func TestWindowsVersionURLAndDownloadFailure(t *testing.T) {
 				{map[string]string{"TRAMA_VERSION": "  V1.7.0  "}, "https://github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/releases/download/v1.7.0"},
 				{map[string]string{"TRAMA_VERSION": "latest"}, "https://github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/releases/latest/download"},
 				{map[string]string{}, "https://github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/releases/latest/download"},
-				{map[string]string{"TRAMA_FAMILY": "cherenkov"}, "https://github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/releases/download/v2.0.0"},
+				{map[string]string{"TRAMA_FAMILY": "cherenkov"}, "https://github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/releases/download/v2.1.0"},
 			} {
 				command := fmt.Sprintf(`$ErrorActionPreference = 'Stop'
 $env:TRAMA_TEST_LOAD_ONLY = '1'

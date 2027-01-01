@@ -252,7 +252,7 @@ func NewKnowledge(root, name string) (KnowledgeInfo, error) {
 	}
 	loom := filepath.Join(dir, "loom")
 	var manifest format.Manifest
-	if err := store.ReadJSON(filepath.Join(loom, "loom.json"), &manifest); err != nil {
+	if err := store.ReadFormatted(manifestFilePath(loom), format.SupportedManifestFormat, &manifest); err != nil {
 		return KnowledgeInfo{}, err
 	}
 	if err := ensureLayerSupport(manifest); err != nil {
@@ -363,6 +363,9 @@ func AssignKnowledge(r gitx.Runner, root, repo, name string, policy urlnorm.Poli
 	if err := checkKnowledgeExists(loom, name); err != nil {
 		return AssignKnowledgeResult{}, knowledgeUnknown(name, repo)
 	}
+	if _, err := readKnowledge(loom, name); err != nil {
+		return AssignKnowledgeResult{}, err
+	}
 	found := false
 	for i := range manifest.Repos {
 		if manifest.Repos[i].Name != repo {
@@ -375,6 +378,9 @@ func AssignKnowledge(r gitx.Runner, root, repo, name string, policy urlnorm.Poli
 		return AssignKnowledgeResult{}, repoNotFound(repo)
 	}
 	if err := manifest.ValidateWith(policy); err != nil {
+		return AssignKnowledgeResult{}, err
+	}
+	if err := store.EnsureWritable(manifestFilePath(loom), stateFilePath(dir)); err != nil {
 		return AssignKnowledgeResult{}, err
 	}
 	manifest.Format = format.SupportedManifestFormat
@@ -436,6 +442,23 @@ func RemoveKnowledge(root, name string, confirm func([]string) (bool, error), po
 	files, err := knowledgeFiles(loom, name)
 	if err != nil {
 		return RemoveKnowledgeResult{}, err
+	}
+	// Only the Trama format files of the layer are checked: other files such
+	// as documents/*.json may be ordinary JSON with a "format" key.
+	paths := []string{loompath.File(loom, name, "knowledge.json")}
+	mcpDir := loompath.File(loom, name, "mcp")
+	if entries, err := os.ReadDir(mcpDir); err == nil {
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".json") {
+				continue
+			}
+			paths = append(paths, filepath.Join(mcpDir, entry.Name()))
+		}
+	} else if !os.IsNotExist(err) {
+		return RemoveKnowledgeResult{Name: name, Files: files}, err
+	}
+	if err := store.EnsureWritable(paths...); err != nil {
+		return RemoveKnowledgeResult{Name: name, Files: files}, err
 	}
 	if confirm == nil {
 		return RemoveKnowledgeResult{Name: name, Files: files}, failure.New(failure.CodeCLIInvalidValue,
@@ -549,6 +572,9 @@ func SetSkillSelection(r gitx.Runner, root, name, id string, enable bool, policy
 	if err != nil {
 		return SetSkillSelectionResult{}, err
 	}
+	if err := store.EnsureWritable(loompath.File(loom, name, "knowledge.json"), stateFilePath(dir)); err != nil {
+		return SetSkillSelectionResult{}, err
+	}
 
 	result := SetSkillSelectionResult{Knowledge: name, Skill: id, Enabled: enable}
 	switch {
@@ -624,8 +650,13 @@ func checkKnowledgeExists(loom, name string) error {
 	return nil
 }
 
-// knowledgeUnknown reports a manifest entry that names a missing layer.
+// knowledgeUnknown reports a missing knowledge layer, either referenced by a
+// repository in the manifest or named directly by a command.
 func knowledgeUnknown(name, repo string) *failure.Error {
+	if repo == "" {
+		return failure.New(failure.CodeKnowledgeUnknown, "error.knowledge.missing",
+			map[string]string{"knowledge": name})
+	}
 	return failure.New(failure.CodeKnowledgeUnknown, "error.knowledge.unknown",
 		map[string]string{"knowledge": name, "repo": repo})
 }

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"io"
 	"runtime"
 	"strconv"
@@ -249,7 +248,13 @@ func runMCPAdd(action grammar.Action, lang string, p *ui.Printer, policy urlnorm
 			}
 		}
 		if missing > 0 {
-			if result.GOOS != "windows" {
+			switch result.Shell {
+			case "zsh":
+				p.Info(i18n.T(lang, "cli.mcp.add.zsh_plaintext", nil))
+			case "fish":
+				p.Info(i18n.T(lang, "cli.mcp.add.fish_plaintext", nil))
+			case "powershell":
+			default:
 				p.Info(i18n.T(lang, "cli.mcp.add.bash_plaintext", nil))
 			}
 			p.Info(i18n.T(lang, "cli.mcp.add.restart_agent", nil))
@@ -276,7 +281,10 @@ func runMCPAdd(action grammar.Action, lang string, p *ui.Printer, policy urlnorm
 	return 0
 }
 
-func runMCPShow(action grammar.Action, lang string, p *ui.Printer, policy urlnorm.Policy) int {
+func runMCPShow(action grammar.Action, lang string, p *ui.Printer, policy urlnorm.Policy, stdout io.Writer) int {
+	if err := mcpShowRevealError(action, stdout, false); err != nil {
+		return fail(p, lang, err)
+	}
 	_, root, err := openProject()
 	if err != nil {
 		return fail(p, lang, err)
@@ -285,16 +293,32 @@ func runMCPShow(action grammar.Action, lang string, p *ui.Printer, policy urlnor
 	if action.Arg != nil {
 		name = *action.Arg
 	}
+	layer := mcpShowLayer(action)
+	reveal := action.Mod("reveal") == "true"
 	result, err := ops.ShowMCP(ops.MCPShowOptions{
-		Root: root, Name: name, MCP: mcpOptions(lang, p, false), URLPolicy: policy,
+		Root: root, Name: name, Layer: layer, Reveal: reveal,
+		MCP: mcpOptions(lang, p, false), URLPolicy: policy,
 	})
 	if err != nil {
 		return fail(p, lang, err)
 	}
+	if len(result.Entries) == 0 && result.Name == "" {
+		if layer != "" {
+			p.Info(i18n.T(lang, "cli.mcp.show.empty_layer", map[string]string{"layer": layer}))
+		} else {
+			p.Info(i18n.T(lang, "cli.mcp.list.empty", nil))
+		}
+		return 0
+	}
 	yes, no := i18n.T(lang, "cli.yes", nil), i18n.T(lang, "cli.no", nil)
+	lastLayer := ""
 	for _, entry := range result.Entries {
+		if result.Name == "" && entry.Layer != lastLayer {
+			p.Info(i18n.T(lang, "cli.mcp.show.layer", map[string]string{"layer": entry.Layer}))
+			lastLayer = entry.Layer
+		}
 		p.Info(i18n.T(lang, "cli.mcp.show.entry", map[string]string{
-			"name": result.Name, "layer": entry.Layer, "path": entry.Path,
+			"name": entry.Name, "layer": entry.Layer, "path": entry.Path,
 		}))
 		if !entry.Valid {
 			p.Info(i18n.T(lang, "cli.mcp.show.invalid", map[string]string{"reason": entry.Reason}))
@@ -327,37 +351,33 @@ func runMCPShow(action grammar.Action, lang string, p *ui.Printer, policy urlnor
 			p.Info(i18n.T(lang, "cli.mcp.show.no_vars", nil))
 		} else {
 			for _, variable := range entry.Variables {
-				statusKey := "cli.mcp.show.var_missing"
-				if variable.Defined {
-					statusKey = "cli.mcp.show.var_defined"
+				status := variable.State
+				if reveal && variable.Defined && variable.Set {
+					status = escapeTerminalValue(variable.Value)
 				}
 				p.Info(i18n.T(lang, "cli.mcp.show.var", map[string]string{
-					"name": variable.Name, "status": i18n.T(lang, statusKey, nil),
+					"name": variable.Name, "status": status,
 				}))
 			}
 		}
 		p.Info(i18n.T(lang, "cli.mcp.show.definition", nil))
-		p.Info(strings.TrimRight(string(entry.DefinitionBytes), "\n"))
-		p.Info(i18n.T(lang, "cli.mcp.show.claude", nil))
-		p.Info(strings.TrimRight(string(entry.Claude), "\n"))
-		p.Info(i18n.T(lang, "cli.mcp.show.opencode", nil))
-		p.Info(strings.TrimRight(indentJSON(entry.OpenCode), "\n"))
+		p.Info(strings.TrimRight(string(entry.DisplayDefinition), "\n"))
+		if result.Name != "" {
+			claude := entry.DisplayClaude
+			if len(claude) == 0 {
+				claude = entry.Claude
+			}
+			openCode := entry.DisplayOpenCode
+			if len(openCode) == 0 {
+				openCode = entry.OpenCode
+			}
+			p.Info(i18n.T(lang, "cli.mcp.show.claude", nil))
+			p.Info(strings.TrimRight(string(claude), "\n"))
+			p.Info(i18n.T(lang, "cli.mcp.show.opencode", nil))
+			p.Info(strings.TrimRight(string(openCode), "\n"))
+		}
 	}
 	return 0
-}
-
-func indentJSON(raw []byte) string {
-	var out strings.Builder
-	var value any
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return string(raw)
-	}
-	data, err := json.MarshalIndent(value, "", "  ")
-	if err != nil {
-		return string(raw)
-	}
-	out.Write(data)
-	return out.String()
 }
 
 func runMCPRemove(action grammar.Action, lang string, p *ui.Printer, policy urlnorm.Policy) int {

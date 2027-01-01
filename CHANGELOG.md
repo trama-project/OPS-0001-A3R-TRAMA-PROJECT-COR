@@ -4,7 +4,179 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.0.0] - unreleased
+## [2.1.0] - 27-01-01
+
+Trama 2.1.0 keeps the same file formats as 2.0.0: there is no migration and
+each person can update on their own. It is stricter in a few places:
+`loom :push` and `project :link` may stop a definition they accepted before,
+`loom :push` refuses a blank message and, on Windows, an unclosed quote, and
+input redirected from the null device is no longer a terminal. It is looser
+in others: an unknown format family no longer stops every command, and
+`mcp :show` text output changes while its JSON output only gains fields.
+
+### Added
+
+- `loom :push --message` accepts multiline messages written as `--message "`,
+  Enter, the lines and a closing `"` in Bash and PowerShell (not in
+  `cmd.exe`); the closing `"` does not have to be on its own line. A literal
+  `$` requires a `'...'` message in Bash and in PowerShell, and to write inner
+  quotes over several lines, open with `--message '` and close with `'`. In
+  Bash a quote inside `"..."` is written `\"` or a plain `"` inside `'...'`,
+  and in Windows PowerShell 5.1 a quote is written `\"` only inside `'...'`
+  (PowerShell 7.3 or later accepts a plain `"` inside `'...'`). CRLF and lone
+  CR become LF and leading and trailing line breaks are trimmed, in the commit
+  and in `subject`; a message blank after trimming whitespace is rejected with
+  `E_CLI_INVALID_VALUE` before staging, committing or pushing, even with no
+  changes. Commits pass `--cleanup=whitespace` so lines starting with `#`
+  survive `commit.cleanup=strip`. On Windows an unclosed quote in the raw
+  command line of `loom :push` fails with `E_CLI_UNCLOSED_QUOTE` and exit 2
+  before grammar errors, except with `--help`. Help and docs updated.
+- `mcp :add` replaces placeholder markers (a complete `<...>` value of at most
+  60 characters with safe characters, or marker words with an optional known
+  token prefix) in a sensitive position or with token shape by `${NAME}`
+  before the secret checks, without writing the marker or showing the value;
+  it warns `W_MCP_PLACEHOLDER` (`name`, `var`) in text and `--json`.
+- `W_MCP_SECRET` (`name`, `path` = `loom/knowledge/<k>/mcp/<name>.json`): a
+  definition with a literal secret is omitted after choosing the winning layer
+  (`:link` asks no trust, writes nothing and withdraws what it had written;
+  locally edited agent files stay with `W_LOCAL_EDIT`), keeps the loom file
+  untouched, is reported even when it reaches no active agent, and `:doctor`
+  reports the same finding without checking its variables or executable.
+- `mcp :list` uses the same mask as `mcp :show` (including URL path tokens,
+  connection strings, JSON text and embedded flags or assignments) and lists no
+  agents for an omitted server.
+- `mcp :show` accepts no name and lists every server grouped by knowledge
+  layer (`main` first, then alphabetical, headers per layer, servers by name,
+  layers without servers omitted); damaged files, invalid names, links and
+  folders are reported by name and reason without content and links are never
+  followed. `--main` and `--knowledge <layer>` filter by layer (`--main` is
+  `--knowledge main`; an unknown layer is `E_KNOWLEDGE_UNKNOWN` with its own
+  message naming the layer and how to create it, without a repository; a name
+  not found in the filter is `E_MCP_UNKNOWN`). Empty results with no name print
+  a message and exit 0 (`servers: []` in `--json`). `--hide` is the default and
+  `--reveal` shows real values only on a real terminal: `--json` and a
+  non-terminal stdout (pipe, file, `/dev/null`, `NUL`) fail with
+  `E_MCP_REVEAL` (exit 2) before opening the project, reading files or reading
+  variables. `--main` with `--knowledge` and `--hide` with `--reveal` fail with
+  `E_CLI_FLAG_CONFLICT` naming the two modifiers (a boolean
+  written as `=false` does not count). Help and completion know the four
+  modifiers.
+- Variable lines of `mcp :show` use fixed, untranslated states
+  `[DEFINED - SET]`, `[DEFINED - UNSET]` and `[UNDEFINED - UNSET]`; the shown
+  definition replaces each `${NAME}` reference in place (in `env`, `headers`,
+  `args`, `url` and any other string) with `NAME <state>` in one pass while
+  `${TRAMA_LOOM}` and unlisted references stay. With `--reveal`, values replace
+  references in the definition (or `NAME <state>` when empty or undefined), the
+  `***` mask is removed from the definition and translations (damaged-file
+  reasons stay masked); translations always keep `${NAME}` / `{env:NAME}`
+  references and never substitute values or state labels, while literal secrets
+  from the definition appear unmasked. Cc/Cf characters are escaped in variable
+  lines (`\n`, `\t`, `\u001b`, `\u202e`; invalid UTF-8 as `\xNN`) and as JSON
+  escapes in the definition and translations (`&`, `<`, `>` stay literal), and
+  values are never stored, written or shown in errors or warnings. Translations
+  appear only when a name is requested. `--json` keeps `${NAME}` and `***`,
+  adds `set` to variables and `name` to servers, keeps top-level `name` empty
+  when no server is requested and omits `claude`/`opencode` without a name.
+  Variable values are read only by `mcp :show`. An agent that
+  creates its own terminal can reveal values and what is revealed stays in the
+  console history; in Git Bash/mintty stdout is a pipe, so use PowerShell or
+  `cmd.exe`. Docs (English and Spanish) updated.
+- `--transport ssh|https` on `project :join` and `repo :fetch` chooses the URL
+  form used for new clones: `https://host[:443]/path` becomes `git@host:path`
+  with `ssh`, and `git@host:path`, `ssh://git@host[:22]/path` or
+  `ssh://host[:22]/path` becomes `https://host/path` with `https`. Nothing is
+  remembered and without the option each URL is cloned as written; existing
+  clones are not touched. Host and path are kept as written (including
+  `.git`), and only the default ports and the `git` user (or no user in
+  `ssh://`) are converted. The converted URL only goes to `git clone` and its
+  `origin`; `loom.json`, pointers and `state.json` keep the original URL.
+  Non-default ports, another SSH user, IPv6 hosts, paths starting with `~` or
+  `/` in the `git@host:` form, paths with `%`, `?`, `#` or `\`, and other
+  schemes are cloned as written and reported once per distinct URL with the
+  new warning `W_TRANSPORT_UNCHANGED` (`url`, `transport`), in text and
+  `--json`, without changing the exit code. Azure DevOps and hosts whose SSH
+  path differs from the HTTPS path are not supported.
+- `W_FORMAT_FAMILY_UNKNOWN`: readable project files of an unknown format family
+  warn once per command and family (`files`, `family`, `supported`) in text and
+  `--json`, without stopping read-only commands.
+
+### Changed
+
+- One secret detector is used by `loom :push`, the final `mcp :add` check,
+  `:link` and `project :doctor`: it covers tokens, connection strings
+  (`Password=`/`Pwd=`), JSON text with a sensitive key, embedded flags or
+  assignments (including in `sh -c`) and single-dash values after a sensitive
+  flag in `command` and `args` (keeping the existing preserved-assignment
+  exception, which applies to every caller: a sensitive assignment
+  `NAME=value` or `--flag=value` is kept whole when the value before the first
+  shell separator is one or more `${NAME}` references (optionally quoted or
+  after `Bearer`), `***`, `true`, `false` or `none`, and nothing after that
+  separator is a literal secret or a literal assignment value). URL tokens in the path, literal strings and
+  keys of `oauth` and the overrides, and keys of `env`/`headers` are covered
+  too. A single-letter short option (`-v`) is not a value and a value starting
+  with `--` stays a flag, also in `mcp :add`. It does not detect `-k <secret>`,
+  a token without a known prefix in a URL path, nor a value starting with `--`
+  after a sensitive flag; placeholder markers still count as literal secrets in
+  a hand-written file. `knowledge :import` is unchanged and can still write a
+  definition that `loom :push` rejects or `:link` now omits. Docs (`mcp.md`,
+  `security.md`, `errors.md` in English and Spanish) updated.
+- `mcp :add` prints a definition command for each missing variable that hides
+  the value while it is typed and defines it for the current session and new
+  sessions: Bash keeps its command; on Linux zsh and fish use their own forms
+  and any other value or an empty `SHELL` (the login shell's base name) uses
+  Bash; Windows always uses PowerShell 5.1/7 regardless of `SHELL` (hidden
+  `Read-Host -AsSecureString`). It warns that the value is stored in plain
+  text: Bash in `~/.bashrc`, zsh in `.zshrc` or `$ZDOTDIR/.zshrc` and fish in
+  fish universal variables `~/.config/fish/fish_variables`; Windows has no
+  notice. `--json` gains no fields and `set_command` follows the shell. Docs
+  (English and Spanish) list the four forms, explain the `SHELL` choice, that
+  `cmd.exe` cannot hide input and requires PowerShell, and that PowerShell and
+  fish show one mask character per typed character and that pasting into the
+  PowerShell console requires checking the complete value.
+- Unknown format families in project files no longer stop every command: Trama
+  decodes them strictly, uses them when the shape is known, and warns;
+  unreadable files and any write or delete of one of those files still stop
+  with `E_FORMAT_NEWER` before any effect. `project :status` and `:doctor` warn
+  with exit 0, `project :link` keeps reading when it does not write that file,
+  and `project :migrate` (also `--dry-run`) and `loom :push` still stop.
+  `cherenkov-2` and the global configuration keep their previous behavior.
+- Docs explain that the `-1 → -2` migration step of 1.0 manifests and 1.2 MCP
+  files rewrites the whole document (key order and `&` escaping may change,
+  same content); only the Cherenkov step preserves bytes.
+
+### Fixed
+
+- Only `< /dev/null` and `< NUL` changed: they are no longer treated as
+  terminals (files and pipes were already treated as no terminal). Questions
+  and interactive git now use one real terminal check, so a null device behaves
+  as no terminal (no `mcp :add` questions or paste hint, and git runs with
+  `GIT_TERMINAL_PROMPT=0`). Color detection is unchanged.
+- A negated flag whose first word is `no` and has more words (`--no-auth`,
+  `--no-password`, `--no_token`, `--noAuth`) is not sensitive for detection,
+  conversion, mask and import, unless its value carries a recognizable token.
+- `project :migrate` checks the loom (clean and not behind `origin`) only when
+  a file under `loom/` is pending: with only state, pointers or the global
+  configuration pending it migrates them even if the loom is dirty or behind,
+  and with nothing pending it reports up to date without inspecting the loom.
+  `--dry-run` reports `network_pending` only when a loom file is pending.
+- When the project is up to date, `project :migrate` also retries unpushed
+  pointer migration commits (never with `--dry-run`) and emits
+  `W_PUSH_FAILED`/`W_PUSH_SKIPPED` in text and `--json` with exit code 0; a
+  migration commit already present in any local remote reference does not warn
+  again, even on a branch without upstream (`git log --format=%s HEAD --not
+  --remotes`). The push lock still requires every unpushed commit to carry
+  `Trama-Generated: true` and never forces.
+- An up-to-date `project :migrate` reminds to publish the migrated loom (the
+  existing `loom :push` line; `--json` field `loom_unpublished`, always
+  present) when a modified versioned loom format file (`loom.json`, a layer
+  `knowledge.json`, a canonical MCP file or the ledger) has a working `format`
+  newer than `HEAD`; a change that does not raise the format does not count
+  and read errors count as false.
+- A command that names a knowledge layer that does not exist (`mcp :add`,
+  `mcp :remove`, `knowledge :remove`, `skill :add` and others) no longer
+  reports an empty repository name; the code is still `E_KNOWLEDGE_UNKNOWN`.
+
+## [2.0.0] - 2026-12-31
 
 Trama 2.0 reads formats as a family plus a version and writes
 `"format": "cherenkov-1"` in all seven file types: `loom.json`,

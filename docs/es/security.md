@@ -19,17 +19,29 @@ Trama es conservadora con las escrituras y la ejecución.
   nivel desconocido, tipo erróneo en cualquier campo conocido, clave de override
   no permitida u `oauth` con un campo desconocido o de tipo erróneo) con
   `E_FORMAT_INVALID` nombrando su ruta relativa, y rechaza secretos literales
-  con `E_LOOM_SECRET_SUSPECT`: `env` o `headers` literales, credenciales de URL,
-  argumentos con nombre sensible (`--nombre=valor`, `--nombre valor`,
-  `NOMBRE=valor`), cabeceras de `--header`/`-H` con nombre sensible (separadas o
-  con `=`; un `Nombre: valor` desnudo es cabecera solo si `Nombre` cumple
-  `^[A-Za-z][A-Za-z0-9-]*$`), `Bearer <literal>`, contraseñas literales en la
-  URL, parámetros sensibles de consulta o fragmento y una
-  `authServerMetadataUrl`/`auth_server_metadata_url` sensible. El mensaje nunca
-  muestra el valor. `knowledge :import` convierte todo literal que
-  encuentra en `env`, `headers`, `args` y en la consulta o fragmento de la URL,
-  nunca guarda un valor por defecto y lista las variables creadas, nunca sus
-  valores.
+  con `E_LOOM_SECRET_SUSPECT`: valores o claves literales de `env`/`headers`,
+  credenciales de URL y tokens reconocibles en cualquier parte de una URL
+  (incluida la ruta), argumentos con nombre sensible (`--nombre=valor`,
+  `--nombre valor`, `NOMBRE=valor`), valores que empiezan por un solo `-` tras
+  una bandera sensible (`--api-key -abc123`), cabeceras de `--header`/`-H` con
+  nombre sensible (separadas o con `=`; un `Nombre: valor` desnudo es cabecera
+  solo si `Nombre` cumple `^[A-Za-z][A-Za-z0-9-]*$`), `Bearer <literal>`,
+  contraseñas literales en la URL, parámetros sensibles de consulta o fragmento,
+  tokens, cadenas de conexión (`Password=`/`Pwd=`) y texto JSON con clave
+  sensible en `args`, banderas o asignaciones incrustadas (también dentro de
+  `sh -c`) en `args`, todos los detectores aplicados también a `command`, y
+  cadenas o claves literales de `oauth` y de los overrides. Una bandera negada
+  (`--no-…`) no es sensible salvo que su valor lleve un token reconocible. El
+  mismo detector usan `mcp :add`, `:link` y `project :doctor`. El mensaje nunca
+  muestra el valor. No se detecta `-k <secreto>`, un token sin prefijo conocido
+  en la ruta de una URL, ni un valor que empiece por `--` tras una bandera
+  sensible. Los marcadores de ejemplo (`<…>` o prefijos de token con palabras de
+  marcador) cuentan como secretos literales en un archivo escrito a mano.
+  `knowledge :import` convierte todo literal que encuentra en `env`, `headers`,
+  `args` y en la consulta o fragmento de la URL, nunca guarda un valor por
+  defecto y lista las variables creadas, nunca sus valores; no cambia en lo
+  demás y puede seguir produciendo una definición que `:link` omite o `loom
+  :push` rechaza.
 - La `url` y las `headers` de un servidor remoto son del autor del loom: un loom
   puede pedir **cualquier** variable de entorno del miembro en la URL o las
   cabeceras de un servidor remoto. Revisa el loom antes de confiar en él; la
@@ -40,13 +52,28 @@ Trama es conservadora con las escrituras y la ejecución.
   definición saneada y los defectos no secretos sugeridos; los tokens
   reconocibles, las cadenas de conexión con `Password=`/`Pwd=` literal y las
   claves JSON de nombre sensible con valor literal se rechazan nombrando solo
-  servidor y campo. Los defectos nunca se guardan y los bytes finales se
-  comprueban otra vez antes de escribir. `mcp :show` enmascara con `***` todo lo
-  que convertiría o rechazaría (también el valor que sigue a una bandera
-  sensible aunque empiece por `-`) en texto y `--json`; un archivo inválido solo
-  muestra su motivo. `mcp :list` y `:link` siguen mostrando o escribiendo un
-  literal escrito a mano en `args` o en la consulta de la URL (P24 sigue abierto
-  para ellos). Con un `server.json` del registro los metadatos se ignoran y
+  servidor y campo. Los marcadores de ejemplo en posición sensible o con forma
+  de token se sustituyen por `${NOMBRE}` antes de las comprobaciones (nunca se
+  escriben) con `W_MCP_PLACEHOLDER`, y las banderas negadas (`--no-…`) no son
+  sensibles. Los defectos nunca se guardan y los bytes finales se comprueban
+  otra vez antes de escribir. `mcp :show` y `mcp :list` enmascaran con `***`
+  todo lo que detecta ese detector (también el valor que sigue a una bandera
+  sensible aunque empiece por `-`, tokens en la ruta de una URL, cadenas de
+  conexión, texto JSON y banderas o asignaciones incrustadas) en texto y
+  `--json`; un archivo inválido solo muestra su motivo. `:link` trata una
+  definición con un secreto literal como no utilizable: no pide confianza, no
+  la escribe, retira lo que había escrito y avisa con `W_MCP_SECRET`; la capa
+  ganadora se elige primero, así que una capa de repositorio con secreto nunca
+  cae a `main`. `:doctor` informa del mismo hallazgo y no comprueba las
+  variables ni el ejecutable de ese servidor. El archivo del loom no se toca.
+  `mcp :show` mira si cada variable referenciada existe y está vacía; con
+  `--reveal`, aceptado solo en un terminal real (nunca con `--json` ni con una
+  tubería o archivo), muestra el valor y quita la máscara `***` de la definición
+  y las traducciones; las traducciones conservan las referencias y nunca
+  sustituyen valores ni etiquetas de estado. Los valores revelados nunca se guardan ni se escriben y
+  nunca aparecen en errores ni avisos, pero quedan en el historial de la consola,
+  y un agente que crea su propio terminal puede revelarlos; los caracteres de
+  control y de formato se escapan para que nunca lleguen crudos al terminal. Con un `server.json` del registro los metadatos se ignoran y
   nunca se imprimen, se valida el tipo de los campos usados, `value`/`default`/
   `choices` son solo sugerencias no secretas, las sugerencias que parecen
   secretas se ocultan, las cabeceras que no son referencias simples pasan a una

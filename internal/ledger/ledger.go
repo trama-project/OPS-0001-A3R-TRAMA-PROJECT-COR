@@ -85,8 +85,13 @@ func Save(loom string, value Ledger) error {
 }
 
 // Validate checks the format and every entry.
-func (l *Ledger) Validate() error {
-	if err := formaterr.Check(Path, l.Format, SupportedFormat); err != nil {
+func (l *Ledger) Validate() (err error) {
+	defer func() {
+		if err != nil && !formatid.KnownFamily(l.Format.Family) {
+			err = formaterr.Newer(Path, l.Format, SupportedFormat)
+		}
+	}()
+	if err := formaterr.CheckRead(Path, l.Format, SupportedFormat); err != nil {
 		return err
 	}
 	seen := map[string]bool{}

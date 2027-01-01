@@ -20,6 +20,10 @@ import (
 // without credentials and the loom did not.
 const WarningPublicRepoPrivateLoom = "W_PUBLIC_REPO_PRIVATE_LOOM"
 
+// WarningTransportUnchanged reports a URL that could not be converted to the
+// requested transport and was cloned as written.
+const WarningTransportUnchanged = "W_TRANSPORT_UNCHANGED"
+
 // Warning is a non-blocking notice produced by a repo use case.
 type Warning struct {
 	Code   string
@@ -33,6 +37,7 @@ type RepoOptions struct {
 	Name        string
 	Interactive bool
 	URLPolicy   urlnorm.Policy
+	Transport   string   // ssh, https or empty (URL as written)
 	Only        []string // repo :fetch filter; empty means every manifest repo
 }
 
@@ -113,6 +118,12 @@ func AddRepo(r gitx.Runner, opts AddRepoOptions) (AddRepoResult, error) {
 	}
 
 	dir := filepath.Join(root, "repos", name)
+	if err := store.EnsureWritable(
+		manifestFilePath(loom),
+		filepath.Join(dir, ".trama-loomref.json"),
+	); err != nil {
+		return AddRepoResult{}, err
+	}
 	adopted := false
 	info, err := os.Stat(dir)
 	switch {
@@ -231,6 +242,12 @@ func RemoveRepo(r gitx.Runner, opts RepoOptions) (RemoveRepoResult, error) {
 
 	dir := filepath.Join(root, "repos", opts.Name)
 	result := RemoveRepoResult{Name: opts.Name, Path: dir}
+	if err := store.EnsureWritable(
+		manifestFilePath(loom),
+		filepath.Join(dir, ".trama-loomref.json"),
+	); err != nil {
+		return RemoveRepoResult{}, err
+	}
 
 	info, err := os.Stat(dir)
 	switch {
@@ -282,17 +299,17 @@ func RemoveRepo(r gitx.Runner, opts RepoOptions) (RemoveRepoResult, error) {
 
 // FetchRepos clones every manifest repo whose folder is missing and reports
 // each attempt. A failing clone does not stop the others.
-func FetchRepos(r gitx.Runner, opts RepoOptions) ([]FetchResult, error) {
+func FetchRepos(r gitx.Runner, opts RepoOptions) ([]FetchResult, []Warning, error) {
 	root, err := absoluteRoot(opts.Root)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	manifest, _, err := loadManifest(root, opts.URLPolicy)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := os.MkdirAll(filepath.Join(root, "repos"), 0o755); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	repos := manifest.Repos
@@ -305,13 +322,14 @@ func FetchRepos(r gitx.Runner, opts RepoOptions) ([]FetchResult, error) {
 		for _, name := range opts.Only {
 			repo, ok := byName[name]
 			if !ok {
-				return nil, repoNotFound(name)
+				return nil, nil, repoNotFound(name)
 			}
 			selected = append(selected, repo)
 		}
 		repos = selected
 	}
 
+	conv := newTransportConverter(opts.Transport)
 	results := make([]FetchResult, 0, len(repos))
 	for _, repo := range repos {
 		dest := filepath.Join(root, "repos", repo.Name)
@@ -327,13 +345,39 @@ func FetchRepos(r gitx.Runner, opts RepoOptions) ([]FetchResult, error) {
 			continue
 		}
 
-		if err := cloneRepo(r, root, repo.URL, dest, opts.Interactive); err != nil {
+		if err := cloneRepo(r, root, conv.URL(repo.URL), dest, opts.Interactive); err != nil {
 			results = append(results, FetchResult{Name: repo.Name, Path: dest, Err: err})
 			continue
 		}
 		results = append(results, FetchResult{Name: repo.Name, Path: dest, Cloned: true})
 	}
-	return results, nil
+	return results, conv.warnings, nil
+}
+
+// transportConverter converts clone URLs to one transport and records one
+// warning per distinct URL that cannot be converted.
+type transportConverter struct {
+	transport string
+	seen      map[string]bool
+	warnings  []Warning
+}
+
+func newTransportConverter(transport string) *transportConverter {
+	return &transportConverter{transport: transport, seen: map[string]bool{}}
+}
+
+// URL returns the URL to clone for the requested transport. The original URLs
+// are never modified outside the clone call.
+func (c *transportConverter) URL(raw string) string {
+	converted, ok := urlnorm.ForTransport(raw, c.transport)
+	if !ok && c.transport != "" && !c.seen[raw] {
+		c.seen[raw] = true
+		c.warnings = append(c.warnings, Warning{
+			Code:   WarningTransportUnchanged,
+			Params: map[string]string{"url": raw, "transport": c.transport},
+		})
+	}
+	return converted
 }
 
 // appendPushWarning runs the push lock and records a skip as a warning.

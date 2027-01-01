@@ -99,7 +99,7 @@ var HelpTopics = []string{"layers", "mcp", "completion", "modes"}
 var Commands = map[string]map[string]ActionSpec{
 	"project": {
 		"new":      {Arg: ArgRequired, ArgKind: ValueURL, Modifiers: map[string]ModifierSpec{"loom-remote": free(ValueURL)}},
-		"join":     {Arg: ArgRequired, ArgKind: ValueURL, Modifiers: map[string]ModifierSpec{"from": choice("loom", "loom", "repo"), "dir": def(".", ValueDir)}},
+		"join":     {Arg: ArgRequired, ArgKind: ValueURL, Modifiers: map[string]ModifierSpec{"from": choice("loom", "loom", "repo"), "dir": def(".", ValueDir), "transport": enum("ssh", "https")}},
 		"link":     {Arg: ArgNone, Modifiers: map[string]ModifierSpec{"missing": choice("ask", "ask", "fetch", "abort")}},
 		"unlink":   {Arg: ArgNone},
 		"status":   {Arg: ArgNone},
@@ -114,7 +114,7 @@ var Commands = map[string]map[string]ActionSpec{
 	},
 	"repo": {
 		"add":      {Arg: ArgRequired, ArgKind: ValueURL, Modifiers: map[string]ModifierSpec{"name": free()}},
-		"fetch":    {Arg: ArgNone},
+		"fetch":    {Arg: ArgNone, Modifiers: map[string]ModifierSpec{"transport": enum("ssh", "https")}},
 		"remove":   {Arg: ArgRequired, ArgKind: ValueRepo},
 		"list":     {Arg: ArgNone},
 		"check":    {Arg: ArgNone},
@@ -156,7 +156,12 @@ var Commands = map[string]map[string]ActionSpec{
 			"knowledge": def("main", ValueKnowledge),
 			"dry-run":   boolean(),
 		}},
-		"show":    {Arg: ArgRequired, ArgKind: ValueMCP},
+		"show": {Arg: ArgOptional, ArgKind: ValueMCP, Modifiers: map[string]ModifierSpec{
+			"main":      boolean(),
+			"knowledge": free(ValueKnowledge),
+			"hide":      booleanDefault("true"),
+			"reveal":    boolean(),
+		}},
 		"remove":  {Arg: ArgRequired, ArgKind: ValueMCP, Modifiers: map[string]ModifierSpec{"knowledge": free(ValueKnowledge)}},
 		"list":    {Arg: ArgNone},
 		"disable": {Arg: ArgRequired, ArgKind: ValueMCP},
@@ -197,13 +202,14 @@ var ActionOrder = map[string][]string{
 
 var ModifierOrder = map[string][]string{
 	"project.new":       {"loom-remote"},
-	"project.join":      {"from", "dir"},
+	"project.join":      {"from", "dir", "transport"},
 	"project.link":      {"missing"},
 	"project.migrate":   {"dry-run"},
 	"project.builtins":  {"disable", "enable"},
 	"loom.push":         {"message"},
 	"loom.relocate":     {"dry-run", "from"},
 	"repo.add":          {"name"},
+	"repo.fetch":        {"transport"},
 	"repo.relocate":     {"name"},
 	"agent.add":         {"mode", "repos", "missing"},
 	"skill.add":         {"from", "path", "ref", "knowledge"},
@@ -216,6 +222,7 @@ var ModifierOrder = map[string][]string{
 	"knowledge.settle":  {"all"},
 	"knowledge.assign":  {"to"},
 	"mcp.add":           {"file", "name", "knowledge", "dry-run"},
+	"mcp.show":          {"main", "knowledge", "hide", "reveal"},
 	"mcp.remove":        {"knowledge"},
 }
 
@@ -243,10 +250,21 @@ func choice(value string, values ...string) ModifierSpec {
 	return ModifierSpec{Default: value, HasDefault: true, Values: values}
 }
 
+// enum returns an enumerated modifier without a default value.
+func enum(values ...string) ModifierSpec {
+	return ModifierSpec{Values: values}
+}
+
 // boolean returns a --flag modifier that defaults to false and may be written
 // bare, as --flag=true|false or as --flag true|false.
 func boolean() ModifierSpec {
-	return ModifierSpec{Default: "false", HasDefault: true, Bool: true}
+	return booleanDefault("false")
+}
+
+// booleanDefault returns a --flag modifier that defaults to value and may be
+// written bare, as --flag=true|false or as --flag true|false.
+func booleanDefault(value string) ModifierSpec {
+	return ModifierSpec{Default: value, HasDefault: true, Bool: true}
 }
 
 // Mod returns the explicit value of name, or its default from the table.
@@ -478,8 +496,27 @@ func Parse(args []string) (Invocation, error) {
 	if len(inv.Actions) == 1 && inv.Actions[0].spec.Arg == ArgRequired && inv.Actions[0].Arg == nil {
 		return inv, missingArg(inv.Subject, inv.Actions[0].Name)
 	}
+	if len(inv.Actions) == 1 && inv.Subject == "mcp" && inv.Actions[0].Name == "show" {
+		if err := mcpShowConflict(inv.Actions[0]); err != nil {
+			return inv, err
+		}
+	}
 
 	return inv, nil
+}
+
+// mcpShowConflict rejects --main with --knowledge and --hide with --reveal.
+// A boolean written as =false does not count as selected.
+func mcpShowConflict(action Action) *failure.Error {
+	if action.Modifiers["main"] == "true" {
+		if _, hasKnowledge := action.Modifiers["knowledge"]; hasKnowledge {
+			return flagPairConflict("--main", "--knowledge")
+		}
+	}
+	if action.Modifiers["hide"] == "true" && action.Modifiers["reveal"] == "true" {
+		return flagPairConflict("--hide", "--reveal")
+	}
+	return nil
 }
 
 // helpTokens are the accepted spellings of the help flag. They exist only for
@@ -679,6 +716,11 @@ func missingValue(flag string) *failure.Error {
 
 func flagConflict() *failure.Error {
 	return failure.New(failure.CodeCLIFlagConflict, "error.cli.flag_conflict", nil)
+}
+
+func flagPairConflict(first, second string) *failure.Error {
+	return failure.New(failure.CodeCLIFlagConflict, "error.cli.flag_conflict_pair",
+		map[string]string{"first": first, "second": second})
 }
 
 func duplicateFlag(flag string) *failure.Error {

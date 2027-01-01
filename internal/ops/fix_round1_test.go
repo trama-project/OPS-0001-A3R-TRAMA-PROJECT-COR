@@ -79,7 +79,7 @@ func TestMCPPushHeaderHeuristicAndExplicitFlags(t *testing.T) {
   "format": "cherenkov-1",
   "type": "local",
   "command": "npx",
-  "args": ["--sort=key:asc", "{\"apiKey\":\"X\"}"]
+  "args": ["--sort=key:asc", "{\"apiKey\":\"${X}\"}"]
 }`)
 		if _, err := pushLoom(t, r, root, ops.LoomPushOptions{}); err != nil {
 			t.Fatalf("PushLoom: %v", err)

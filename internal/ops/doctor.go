@@ -120,7 +120,11 @@ func Doctor(r gitx.Runner, opts DoctorOptions) (DoctorReport, error) {
 	report := DoctorReport{LinkDir: dirLink, LinkFile: fileLink}
 
 	loomURL, _ := loomRemote(r, filepath.Join(root, "loom"))
-	report.Findings = append(report.Findings, pointerFindings(r, root, manifest, loomURL, opts.URLPolicy)...)
+	pointerNotes, err := pointerFindings(r, root, manifest, loomURL, opts.URLPolicy)
+	if err != nil {
+		return DoctorReport{}, err
+	}
+	report.Findings = append(report.Findings, pointerNotes...)
 
 	probe := opts.Probe
 	if probe == nil {
@@ -164,6 +168,8 @@ func Doctor(r gitx.Runner, opts DoctorOptions) (DoctorReport, error) {
 				continue // the global config is ignored, never blocking
 			}
 			return DoctorReport{}, formaterr.Newer(file.Path, file.Found, file.Supported)
+		case migrate.Unknown:
+			continue // warned as W_FORMAT_FAMILY_UNKNOWN, never blocking here
 		case migrate.NeedsMigration:
 			if file.Kind == migrate.KindConfig {
 				if _, err := config.Load(filepath.Dir(file.Path)); err != nil {
@@ -193,7 +199,7 @@ func Doctor(r gitx.Runner, opts DoctorOptions) (DoctorReport, error) {
 	return report, nil
 }
 
-func pointerFindings(r gitx.Runner, root string, manifest format.Manifest, loomURL string, policy urlnorm.Policy) []DoctorFinding {
+func pointerFindings(r gitx.Runner, root string, manifest format.Manifest, loomURL string, policy urlnorm.Policy) ([]DoctorFinding, error) {
 	var findings []DoctorFinding
 	for _, repo := range manifest.Repos {
 		dir := filepath.Join(root, "repos", repo.Name)
@@ -203,6 +209,9 @@ func pointerFindings(r gitx.Runner, root string, manifest format.Manifest, loomU
 		}
 		pointer, err := readRepoPointer(filepath.Join(dir, ".trama-loomref.json"), policy)
 		if err != nil {
+			if failure.Is(err, failure.CodeFormatNewer) {
+				return nil, err
+			}
 			code := DoctorPointerInvalid
 			if failure.Is(err, failure.CodePointerMissing) {
 				code = DoctorPointerMissing
@@ -217,7 +226,7 @@ func pointerFindings(r gitx.Runner, root string, manifest format.Manifest, loomU
 			}})
 		}
 	}
-	return findings
+	return findings, nil
 }
 
 // staleCopyFindings reports generated file copies (commands, subagents and

@@ -74,7 +74,7 @@ func missingRepos(root string, names []string) []string {
 // fetchMissingClones reuses repo :fetch for the given repositories. If any clone
 // fails, no materialization happens.
 func fetchMissingClones(r gitx.Runner, root string, names []string, interactive bool, policy urlnorm.Policy) error {
-	results, err := FetchRepos(r, RepoOptions{
+	results, _, err := FetchRepos(r, RepoOptions{
 		Root:        root,
 		Interactive: interactive,
 		URLPolicy:   policy,

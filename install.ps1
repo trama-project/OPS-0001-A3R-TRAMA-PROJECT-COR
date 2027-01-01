@@ -40,6 +40,7 @@ $ReleaseTable = @'
 1.6.2 legacy 2 1 2 1 1 1 1
 1.7.0 legacy 2 1 2 1 1 1 1
 2.0.0 cherenkov 1 1 1 1 1 1 1
+2.1.0 cherenkov 1 1 1 1 1 1 1
 # <<< trama release table <<<
 '@
 

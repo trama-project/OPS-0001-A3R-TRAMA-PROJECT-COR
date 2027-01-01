@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"os"
 	"runtime"
 	"strconv"
 	"strings"
@@ -19,7 +20,7 @@ var mcpOpenCodeMajor = func() int { return ops.DetectOpenCodeMajor(ops.DefaultPr
 // mcpOptions builds the injected MCP decisions of one command. The trust
 // prompt is only available on an interactive terminal.
 func mcpOptions(lang string, p *ui.Printer, interactive bool) ops.MCPOptions {
-	opts := ops.MCPOptions{GOOS: runtime.GOOS, OpenCodeMajor: mcpOpenCodeMajor()}
+	opts := ops.MCPOptions{GOOS: runtime.GOOS, Shell: os.Getenv("SHELL"), OpenCodeMajor: mcpOpenCodeMajor()}
 	if interactive {
 		opts.Confirm = confirmMCP(lang, p)
 	}
@@ -141,6 +142,9 @@ func runMCPToggle(action grammar.Action, enable bool, lang string, p *ui.Printer
 	}
 	if code, blocked := pendingWrite(root, lang, p); blocked {
 		return code
+	}
+	if err := preflightWritable(cliStatePath(root)); err != nil {
+		return fail(p, lang, err)
 	}
 	interactive := stdinIsTerminal()
 	result, err := ops.SetMCPEnabled(runner, ops.MCPStateOptions{

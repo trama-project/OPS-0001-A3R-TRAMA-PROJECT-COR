@@ -16,16 +16,17 @@ repositorio de código.
 ## Antes de empezar
 
 - Termina y publica el trabajo pendiente del loom (`trama loom :push`) y de
-  cada repositorio de código (`git status`, después comitea y empuja).
-  `project :migrate` exige un loom limpio y no atrasado respecto a `origin`.
-  Antes de migrar, todos los repositorios listados en `loom.json` deben tener
-  su clon en `repos/`: compruébalo con `trama repo :list` y clona los que
-  falten con `trama repo :fetch` mientras sigas en 1.7.0 (2.0.0 bloquea
-  `repo :fetch` mientras hay una migración pendiente). Para cada repositorio
-  cuyo puntero se vaya a migrar, la comprobación previa exige identidad de git
-  (`user.name`, `user.email`) y que no haya una operación en curso (merge,
-  rebase, cherry-pick, revert, bisect o `HEAD` separado), no un `git status`
-  vacío.
+  cada repositorio de código (`git status`, después comitea y empuja). Cuando
+  hay un archivo bajo `loom/` pendiente, `project :migrate` exige un loom
+  limpio y no atrasado respecto a `origin`; con solo estado, punteros o la
+  configuración global pendientes los migra sin revisar el loom. Antes de
+  migrar, todos los repositorios listados en `loom.json` deben tener su clon en
+  `repos/`: compruébalo con `trama repo :list` y clona los que falten con
+  `trama repo :fetch` mientras sigas en 1.7.0 (Trama 2.0 o posterior bloquea `repo :fetch`
+  mientras hay una migración pendiente). Para cada repositorio cuyo puntero se
+  vaya a migrar, la comprobación previa exige identidad de git (`user.name`,
+  `user.email`) y que no haya una operación en curso (merge, rebase,
+  cherry-pick, revert, bisect o `HEAD` separado), no un `git status` vacío.
 - Acordad **quién migra en cada proyecto**: esa persona ejecuta la migración y
   publica el resultado; el resto del equipo espera al loom y a los punteros
   migrados antes de traerlos.
@@ -35,7 +36,7 @@ repositorio de código.
 
 ## Si eres quien migra
 
-### 1. Instala 2.0.0
+### 1. Instala 2.0.0 o posterior
 
 En Linux (bash):
 
@@ -70,7 +71,7 @@ trama project :migrate --dry-run
   cambiar nada. `project :status` también las informa.
 - `project :migrate --dry-run` muestra el plan y cualquier aviso
   `W_MCP_ARGS_REF` sin escribir, crear respaldo ni usar la red. Sigue exigiendo
-  un loom limpio.
+  un loom limpio cuando hay un archivo bajo `loom/` pendiente.
 
 ### 3. Migra
 
@@ -81,9 +82,10 @@ trama project :migrate
 Qué hace el comando:
 
 - Comprueba cada puntero pendiente antes de escribir nada (pertenencia,
-  enlaces, sin operaciones en curso, identidad de git). En la ejecución real también
-  pregunta a `origin` por el loom y por cada repositorio pendiente, y se detiene
-  con `error.migrate.pointer_remote` si el puntero de un repositorio ya está
+  enlaces, sin operaciones en curso, identidad de git). En la ejecución real,
+  cuando hay un archivo del loom pendiente, también pregunta a `origin` por el
+  loom, y pregunta al remoto de cada repositorio pendiente y se detiene con
+  `error.migrate.pointer_remote` si el puntero de un repositorio ya está
   migrado en su remoto; `--dry-run` nunca usa la red.
 - Copia los archivos del proyecto en `.trama/backup/<AAAAMMDD-HHMMSS>/`
   (estado, `loom.json`, cada `knowledge.json`, archivos MCP, registro y
@@ -93,9 +95,11 @@ Qué hace el comando:
 - Reescribe los archivos pendientes a `cherenkov-1`: `loom.json` y los archivos
   MCP pasan `-1 → -2 → cherenkov-1`; los descriptores de conocimiento, los
   punteros, `state.json`, el registro y la configuración global pasan
-  `-1 → cherenkov-1`. El paso a Cherenkov solo cambia el valor de `format` de
-  primer nivel; el resto de bytes (orden de claves, sangría, salto final) se
-  conserva.
+  `-1 → cherenkov-1`. El paso `-1 → -2` de manifiestos de 1.0 y archivos MCP de
+  1.2 reescribe el documento completo: el orden de las claves y el escape de
+  `&` pueden cambiar, con el mismo contenido. El paso a Cherenkov solo cambia
+  el valor de `format` de primer nivel; el resto de bytes (orden de claves,
+  sangría, salto final) se conserva.
 - Migra también la configuración global, fuera del respaldo del proyecto: copia
   `config.json` a `config.json.bak` junto a él
   (`%APPDATA%\trama\config.json` en Windows,
@@ -106,7 +110,10 @@ Qué hace el comando:
   (`chore(trama): migrate loom pointer`) y lo empuja cuando el repositorio tiene
   upstream y todos los commits sin subir son de Trama. Si no se puede empujar
   avisa `W_PUSH_SKIPPED`; si falla un push avisa `W_PUSH_FAILED` con el nombre
-  del repositorio, continúa y termina con código 0.
+  del repositorio, continúa y termina con código 0. Repetir
+  `project :migrate`, aunque el proyecto ya esté al día, reintenta esos commits
+  de puntero mientras no sea `--dry-run`; un commit de migración que ya está en
+  una referencia remota no vuelve a avisar, tampoco en una rama sin upstream.
 - Re-materializa todos los agentes activos desde el loom migrado.
 
 Qué **no** hace el comando:
@@ -135,8 +142,12 @@ commit del puntero queda en local; empújalo desde ese clon:
 git -C repos/<repo> push
 ```
 
-`trama project :migrate` dice que el proyecto está al día si lo repites cuando
-ya no queda nada pendiente, así que reintenta el push directamente.
+Cuando ya no queda nada pendiente, `trama project :migrate` dice que el
+proyecto está al día y recuerda publicar el loom si sus archivos versionados de
+formato siguen modificados respecto a `HEAD` (un cambio que no sube su `format`
+no cuenta). La ejecución al día también reintenta cualquier commit de puntero
+sin publicar; si sigue avisando `W_PUSH_FAILED` o `W_PUSH_SKIPPED`, empújalo
+desde ese clon. `--dry-run` nunca empuja.
 
 ### 5. Comprueba
 
@@ -153,7 +164,7 @@ hace falta reconstruir archivos de agentes, ejecuta `trama project :link`.
 ## Si eres del resto del equipo
 
 Hazlo solo después de que quien migró haya publicado el loom y los punteros
-migrados. Instala primero 2.0.0 (los mismos comandos de arriba): Trama 1.x no
+migrados. Instala primero 2.0.0 o posterior (los mismos comandos de arriba): Trama 1.x no
 puede leer `cherenkov-1`.
 
 Desde la raíz del proyecto:
@@ -197,7 +208,10 @@ configuración, su contenido anterior queda en `config.json.bak`.
 - **Push fallido u omitido**: `W_PUSH_FAILED` nombra el repositorio; el commit se
   conserva y la migración termina con código 0. `W_PUSH_SKIPPED` significa que
   el repositorio no tiene upstream o tiene commits sin subir que no llevan
-  `Trama-Generated: true`. Empuja tú el commit del puntero con
+  `Trama-Generated: true`. Repetir `project :migrate` ya al día reintenta el
+  push (salvo con `--dry-run`) y vuelve a avisar si sigue fallando u omitido; un
+  commit de migración que ya está en una referencia remota no se vuelve a
+  avisar. Si no, empuja tú el commit del puntero con
   `git -C repos/<repo> push` (tras configurar un upstream si hace falta) y
   comprueba con `trama repo :check`.
 - **Un repositorio no estaba clonado durante la migración**: `project :migrate`
@@ -206,10 +220,13 @@ configuración, su contenido anterior queda en `config.json.bak`.
   Después de `trama loom :push`, ejecuta `trama repo :fetch` y luego
   `trama project :migrate` otra vez.
 - **Loom sucio**: `E_LOOM_DIRTY` sale de `loom :pull` y de `project :migrate`
-  (también con `--dry-run`). Publica los cambios pendientes del loom con
-  `trama loom :push` (avisa de las migraciones pendientes pero no bloquea el
-  push) o descártalos a mano, y repite. Si el loom está atrasado respecto a
-  `origin`, ejecuta antes `loom :pull`.
+  (también con `--dry-run`) cuando hay un archivo bajo `loom/` pendiente. Con
+  solo estado, punteros o la configuración global pendientes, o sin nada
+  pendiente, `project :migrate` no revisa el loom. Publica los cambios
+  pendientes del loom con `trama loom :push` (avisa de las migraciones
+  pendientes pero no bloquea el push) o descártalos a mano, y repite. Si el
+  loom está atrasado respecto a `origin`, ejecuta antes `loom :pull`; sin nada
+  pendiente, `project :migrate` tampoco comprueba si el loom está atrasado.
 - **`W_MCP_ARGS_REF`**: una definición MCP pendiente tiene un valor de `args`
   con un `${` que no abre una referencia `${NOMBRE}`. El aviso nombra el
   servidor y su ruta relativa, nunca el argumento, y no bloquea la migración; la
@@ -222,8 +239,19 @@ configuración, su contenido anterior queda en `config.json.bak`.
   materialización anterior. `loom :push` se niega a comitear un archivo MCP
   cambiado que no puede revisar con `E_FORMAT_INVALID` nombrando la ruta (y no
   comitea nada). Corrige el JSON en
-  `loom/knowledge/<capa>/mcp/<nombre>.json`. Un formato más nuevo
-  (`cherenkov-2`) o una familia desconocida se detienen con `E_FORMAT_NEWER`.
+  `loom/knowledge/<capa>/mcp/<nombre>.json`. Un formato más nuevo (`cherenkov-2`)
+  se detiene con `E_FORMAT_NEWER`; un archivo legible de familia desconocida avisa
+  `W_FORMAT_FAMILY_UNKNOWN` y se usa, mientras que uno ilegible se detiene con
+  `E_FORMAT_NEWER` sin contar como dañado (su materialización se conserva).
+- **Familia de formato desconocida en un proyecto**: un archivo legible (por
+  ejemplo `casimir-1`) avisa `W_FORMAT_FAMILY_UNKNOWN` una vez por familia y lo
+  usan los comandos de lectura, incluido `project :link` cuando no escribe ese
+  archivo; `project :status` y `:doctor` salen con 0. Un archivo ilegible,
+  cualquier comando que fuera a escribirlo o borrarlo, `project :migrate`
+  (también `--dry-run`) y `loom :push` se detienen con `E_FORMAT_NEWER` antes de
+  cualquier efecto. `cherenkov-2` sigue deteniendo todos los comandos, y la
+  configuración global de familia desconocida se sigue ignorando con su aviso
+  propio.
 - **SSE, WebSocket o `cwd`**: el formato canónico del loom admite solo stdio
   local y remotos Streamable HTTP; SSE/WebSocket, `cwd`, `envFile`, `inputs`,
   `headersHelper` y `${input:…}` no se admiten. `knowledge :import` omite esos
@@ -254,7 +282,7 @@ configuración, su contenido anterior queda en `config.json.bak`.
 
 Trama 2.0 solo migra hacia adelante. Una vez los archivos están en
 `cherenkov-1`, Trama 1.7.0 no puede leerlos y responde `E_FORMAT_INVALID`; no
-ejecutes la migración hasta que todo el equipo tenga 2.0.0.
+ejecutes la migración hasta que todo el equipo tenga 2.0.0 o posterior.
 
 ### Seguir en 1.7.0 con `TRAMA_VERSION` antes de migrar
 

@@ -23,6 +23,7 @@ type JoinProjectOptions struct {
 	URL         string
 	Dir         string // parent of the project folder
 	From        string
+	Transport   string // ssh, https or empty (URL as written)
 	Interactive bool
 	Version     string
 	URLPolicy   urlnorm.Policy
@@ -31,12 +32,14 @@ type JoinProjectOptions struct {
 	OnDestination func(string)
 }
 
-// JoinProjectResult reports the project and every clone attempted from the
-// manifest. A failed clone is reported in Repos, not as a fatal error.
+// JoinProjectResult reports the project, the clone attempts and the
+// non-blocking notices. A failed clone is reported in Repos, not as a fatal
+// error.
 type JoinProjectResult struct {
-	Root  string
-	Loom  string
-	Repos []FetchResult
+	Root     string
+	Loom     string
+	Repos    []FetchResult
+	Warnings []Warning
 }
 
 // JoinProject builds the project in a temporary sibling folder, then moves it
@@ -53,9 +56,11 @@ func JoinProject(r gitx.Runner, opts JoinProjectOptions) (JoinProjectResult, err
 		return JoinProjectResult{}, err
 	}
 
+	conv := newTransportConverter(opts.Transport)
 	loomURL := opts.URL
+	pointerTempPath := ""
 	if opts.From == FromRepo {
-		loomURL, err = discoverLoomURL(r, dir, opts)
+		loomURL, pointerTempPath, err = discoverLoomURL(r, dir, opts, conv)
 		if err != nil {
 			return JoinProjectResult{}, err
 		}
@@ -74,12 +79,16 @@ func JoinProject(r gitx.Runner, opts JoinProjectOptions) (JoinProjectResult, err
 	committed := false
 	defer func() {
 		if !committed {
+			formaterr.ForgetPrefix(work)
+			if pointerTempPath != "" {
+				formaterr.ForgetPath(pointerTempPath)
+			}
 			_ = os.RemoveAll(work)
 		}
 	}()
 
 	loom := filepath.Join(work, "loom")
-	if err := cloneRepo(r, dir, loomURL, loom, opts.Interactive); err != nil {
+	if err := cloneRepo(r, dir, conv.URL(loomURL), loom, opts.Interactive); err != nil {
 		return JoinProjectResult{}, err
 	}
 	manifest, err := readLoom(loom, opts.URLPolicy)
@@ -122,7 +131,7 @@ func JoinProject(r gitx.Runner, opts JoinProjectOptions) (JoinProjectResult, err
 			Name: repo.Name,
 			Path: filepath.Join(dest, "repos", repo.Name),
 		}
-		if err := cloneRepo(r, work, repo.URL, target, opts.Interactive); err != nil {
+		if err := cloneRepo(r, work, conv.URL(repo.URL), target, opts.Interactive); err != nil {
 			fetched.Err = err
 		} else {
 			fetched.Cloned = true
@@ -134,27 +143,59 @@ func JoinProject(r gitx.Runner, opts JoinProjectOptions) (JoinProjectResult, err
 		return JoinProjectResult{}, err
 	}
 	committed = true
+	formaterr.RenamePrefix(work, dest)
+	if pointerTempPath != "" {
+		if final := joinedPointerPath(dest, manifest, opts.URL, opts.URLPolicy); final != "" {
+			formaterr.RenamePath(pointerTempPath, final)
+		} else {
+			formaterr.ForgetPath(pointerTempPath)
+		}
+	}
+	result.Warnings = conv.warnings
 	return result, nil
 }
 
+// joinedPointerPath returns the final path of the input repository pointer, or
+// "" when the manifest does not clone that repository.
+func joinedPointerPath(dest string, manifest format.Manifest, inputURL string, policy urlnorm.Policy) string {
+	want, err := urlnorm.NormalizeWith(inputURL, policy)
+	if err != nil {
+		return ""
+	}
+	for _, repo := range manifest.Repos {
+		if repo.URL == inputURL {
+			return filepath.Join(dest, "repos", repo.Name, ".trama-loomref.json")
+		}
+		got, err := urlnorm.NormalizeWith(repo.URL, policy)
+		if err == nil && got == want {
+			return filepath.Join(dest, "repos", repo.Name, ".trama-loomref.json")
+		}
+	}
+	return ""
+}
+
 // discoverLoomURL clones a code repo in a temporary folder and reads its
-// pointer. The clone is discarded: the manifest loop clones it again.
-func discoverLoomURL(r gitx.Runner, dir string, opts JoinProjectOptions) (string, error) {
+// pointer. The clone is discarded: the manifest loop clones it again. It
+// returns the pointer path read in the temporary clone so a notice can be
+// moved to its final path.
+func discoverLoomURL(r gitx.Runner, dir string, opts JoinProjectOptions, conv *transportConverter) (string, string, error) {
 	tmp, err := os.MkdirTemp("", "trama-join-repo-*")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer os.RemoveAll(tmp)
 
 	clone := filepath.Join(tmp, "repo")
-	if err := cloneRepo(r, tmp, opts.URL, clone, opts.Interactive); err != nil {
-		return "", err
+	if err := cloneRepo(r, tmp, conv.URL(opts.URL), clone, opts.Interactive); err != nil {
+		return "", "", err
 	}
-	pointer, err := readRepoPointer(filepath.Join(clone, ".trama-loomref.json"), opts.URLPolicy)
+	pointerPath := filepath.Join(clone, ".trama-loomref.json")
+	pointer, err := readRepoPointer(pointerPath, opts.URLPolicy)
 	if err != nil {
-		return "", err
+		formaterr.ForgetPath(pointerPath)
+		return "", "", err
 	}
-	return pointer.Loom, nil
+	return pointer.Loom, pointerPath, nil
 }
 
 // readRepoPointer reads a pointer and validates its URL under policy.

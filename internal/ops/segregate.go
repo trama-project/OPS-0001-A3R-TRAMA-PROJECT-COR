@@ -162,6 +162,12 @@ func SegregateSkills(r gitx.Runner, root string, dryRun bool, policy urlnorm.Pol
 		return result, nil
 	}
 
+	if err := store.EnsureWritable(
+		loompath.File(loom, loompath.Main, "knowledge.json"),
+		stateFilePath(dir),
+	); err != nil {
+		return result, err
+	}
 	main.Skills = newMain
 	main.Format = format.SupportedKnowledgeFormat
 	if err := main.Validate(); err != nil {

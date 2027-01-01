@@ -15,12 +15,14 @@ repository.
 ## Before you start
 
 - Finish and publish pending work in the loom (`trama loom :push`) and in each
-  code repository (`git status`, then commit and push). `project :migrate`
-  requires a clean loom that is not behind `origin`. Before migrating, every
+  code repository (`git status`, then commit and push). When a file under
+  `loom/` is pending, `project :migrate` requires a clean loom that is not
+  behind `origin`; with only state, pointers or the global configuration
+  pending it migrates them without inspecting the loom. Before migrating, every
   repository listed in `loom.json` must have its clone under `repos/`: check
   with `trama repo :list` and clone the missing ones with `trama repo :fetch`
-  while still on 1.7.0 (2.0.0 blocks `repo :fetch` while a migration is
-  pending). For each repository whose pointer will be migrated, the preflight
+  while still on 1.7.0 (Trama 2.0 or later blocks `repo :fetch` while a migration
+  is pending). For each repository whose pointer will be migrated, the preflight
   requires a git identity (`user.name`, `user.email`) and no operation in
   progress (merge, rebase, cherry-pick, revert, bisect or detached `HEAD`), not
   an empty `git status`.
@@ -33,7 +35,7 @@ repository.
 
 ## If you are the migrator
 
-### 1. Install 2.0.0
+### 1. Install 2.0.0 or later
 
 On Linux (bash):
 
@@ -68,7 +70,7 @@ trama project :migrate --dry-run
   changing anything. `project :status` also reports them.
 - `project :migrate --dry-run` prints the plan and any `W_MCP_ARGS_REF` warning
   without writing, backing up or using the network. It still requires a clean
-  loom.
+  loom when a file under `loom/` is pending.
 
 ### 3. Migrate
 
@@ -79,9 +81,10 @@ trama project :migrate
 What the command does:
 
 - Checks every pending pointer before writing anything (ownership, links, no
-  operation in progress, git identity). On the real run it also asks `origin` about the
-  loom and each pending repository and stops with `error.migrate.pointer_remote`
-  if a repository pointer is already migrated on its upstream; `--dry-run` never
+  operation in progress, git identity). On the real run, when a loom file is
+  pending, it also asks `origin` about the loom, and it asks each pending
+  repository's upstream and stops with `error.migrate.pointer_remote` if a
+  repository pointer is already migrated on its upstream; `--dry-run` never
   uses the network.
 - Copies the project files to `.trama/backup/<YYYYMMDD-HHMMSS>/` (state,
   `loom.json`, every `knowledge.json`, MCP files, ledger and pointers) with a
@@ -89,7 +92,9 @@ What the command does:
   keeps the five most recent backups it created in `.trama/backup/`.
 - Rewrites pending files to `cherenkov-1`: `loom.json` and MCP files go
   `-1 → -2 → cherenkov-1`; knowledge descriptors, pointers, `state.json`, the
-  ledger and the global configuration go `-1 → cherenkov-1`. The Cherenkov step
+  ledger and the global configuration go `-1 → cherenkov-1`. The `-1 → -2` step
+  of 1.0 manifests and 1.2 MCP files rewrites the whole document: key order and
+  the escaping of `&` may change, with the same content. The Cherenkov step
   changes only the top-level `format` value; other bytes (key order,
   indentation, final newline) are preserved.
 - Migrates the global configuration too, outside the project backup: it copies
@@ -101,7 +106,11 @@ What the command does:
   (`chore(trama): migrate loom pointer`) and pushes it when the repository has
   an upstream and every unpushed commit is Trama-generated. A push that cannot
   happen warns `W_PUSH_SKIPPED`; a failed push warns `W_PUSH_FAILED` with the
-  repository name and the command continues, exiting 0.
+  repository name and the command continues, exiting 0. Repeating
+  `project :migrate`, even after the project is up to date, retries these
+  pointer commits while it is not `--dry-run`; a migration commit already
+  present in a remote reference is not warned about again, even on a branch
+  without upstream.
 - Re-materializes every active agent from the migrated loom.
 
 What the command does **not** do:
@@ -130,8 +139,12 @@ the pointer commit is kept locally; push it from that clone:
 git -C repos/<repo> push
 ```
 
-`trama project :migrate` reports the project is up to date if you rerun it once
-nothing is pending, so retry the push itself.
+Once nothing is pending, `trama project :migrate` reports the project is up to
+date and reminds you to publish the loom if its versioned format files are
+still modified above `HEAD` (a change that does not raise their `format` does
+not count). The up-to-date run also retries any unpushed pointer migration
+commit; if it still warns `W_PUSH_FAILED` or `W_PUSH_SKIPPED`, push it from that
+clone. `--dry-run` never pushes.
 
 ### 5. Verify
 
@@ -148,7 +161,7 @@ need to rebuild agent files, run `trama project :link`.
 ## If you are on the rest of the team
 
 Do this only after the migrator has published the loom and the migrated
-pointers. Install 2.0.0 first (the same commands as above): Trama 1.x cannot
+pointers. Install 2.0.0 or later first (the same commands as above): Trama 1.x cannot
 read `cherenkov-1`.
 
 From the project root:
@@ -189,19 +202,25 @@ any project backup and is not versioned. Later projects find it up to date.
 
 - **Failed or skipped push**: `W_PUSH_FAILED` names the repository; the commit is
   kept and the migration exits 0. `W_PUSH_SKIPPED` means the repository has no
-  upstream or has unpushed commits not marked `Trama-Generated: true`. Push the
-  pointer commit yourself with `git -C repos/<repo> push` (after setting an
-  upstream if needed), then check with `trama repo :check`.
+  upstream or has unpushed commits not marked `Trama-Generated: true`. Rerunning
+  `project :migrate` once up to date retries the push (unless `--dry-run`) and
+  warns again if it still fails or is skipped; a migration commit already in a
+  remote reference is not reported again. Otherwise push the pointer commit
+  yourself with `git -C repos/<repo> push` (after setting an upstream if
+  needed), then check with `trama repo :check`.
 - **A repository was not cloned during the migration**: `project :migrate`
   only inspects the pointers of repositories cloned under `repos/`, so a
   missing clone keeps its old pointer and the team gets `E_MIGRATE_PENDING`.
   After `trama loom :push`, run `trama repo :fetch` and then
   `trama project :migrate` again.
-- **Dirty loom**: `E_LOOM_DIRTY` comes from `loom :pull` and `project :migrate`
-  (also in `--dry-run`). Publish the pending loom changes with
-  `trama loom :push` (it warns about pending migrations but does not block the
-  push) or discard them by hand, then repeat. If the loom is behind `origin`,
-  `loom :pull` first.
+- **Dirty loom**: `E_LOOM_DIRTY` comes from `loom :pull` and from
+  `project :migrate` (also in `--dry-run`) when a file under `loom/` is
+  pending. With only state, pointers or the global configuration pending, or
+  with nothing pending, `project :migrate` does not inspect the loom. Publish
+  the pending loom changes with `trama loom :push` (it warns about pending
+  migrations but does not block the push) or discard them by hand, then repeat.
+  If the loom is behind `origin`, `loom :pull` first; with nothing pending,
+  `project :migrate` also does not check whether the loom is behind.
 - **`W_MCP_ARGS_REF`**: a pending MCP definition has an `args` value with a
   `${` that does not open a `${NAME}` reference. The warning names the server
   and its relative path, never the argument, and does not block the migration;
@@ -213,7 +232,17 @@ any project backup and is not versioned. Later projects find it up to date.
   removes its old materialization. `loom :push` refuses to commit a changed MCP
   file it cannot review with `E_FORMAT_INVALID` naming the path (and commits
   nothing). Fix the JSON in `loom/knowledge/<layer>/mcp/<name>.json`. A newer
-  format (`cherenkov-2`) or an unknown family stops with `E_FORMAT_NEWER`.
+  format (`cherenkov-2`) stops with `E_FORMAT_NEWER`; a readable unknown-family
+  file warns `W_FORMAT_FAMILY_UNKNOWN` and is used, while an unreadable one stops
+  with `E_FORMAT_NEWER` without counting as damaged (its materialization stays).
+- **Unknown format family in a project**: a readable file (for example
+  `casimir-1`) warns `W_FORMAT_FAMILY_UNKNOWN` once per family and is used by
+  read-only commands, including `project :link` when it does not write that
+  file; `project :status` and `:doctor` exit 0. An unreadable file, any command
+  that would write or delete it, `project :migrate` (also `--dry-run`) and
+  `loom :push` stop with `E_FORMAT_NEWER` before any effect. `cherenkov-2` still
+  stops every command, and an unknown-family global configuration is still
+  ignored with its own warning.
 - **SSE, WebSocket or `cwd`**: the canonical loom format supports local stdio
   and Streamable HTTP remotes only; SSE/WebSocket, `cwd`, `envFile`, `inputs`,
   `headersHelper` and `${input:…}` are not supported. `knowledge :import` omits
@@ -243,7 +272,7 @@ any project backup and is not versioned. Later projects find it up to date.
 
 Trama 2.0 only migrates forward. Once files are `cherenkov-1`, Trama 1.7.0
 cannot read them and answers `E_FORMAT_INVALID`; do not run the migration until
-the whole team has 2.0.0.
+the whole team has 2.0.0 or later.
 
 ### Stay on 1.7.0 with `TRAMA_VERSION` before migrating
 

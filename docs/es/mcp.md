@@ -97,7 +97,11 @@ solo paso.
   `cherenkov-1`; una lista concreta se omite con `W_MCP_MIGRATION_PENDING` hasta
   que crees una capa, muevas el archivo y ejecutes `project :migrate`. Un archivo
   de formato 2 también se migra a `cherenkov-1`. Un formato más nuevo como
-  `cherenkov-2` se detiene con `E_FORMAT_NEWER` (`error.format.newer`).
+  `cherenkov-2` se detiene con `E_FORMAT_NEWER` (`error.format.newer`). Un
+  archivo legible de una familia desconocida se usa y avisa
+  `W_FORMAT_FAMILY_UNKNOWN`; uno ilegible se detiene con `E_FORMAT_NEWER`
+  (`error.format.family_unknown`) en vez de contar como archivo MCP dañado, y su
+  materialización se conserva.
 
 ## Añadir, mostrar y quitar servidores
 
@@ -116,8 +120,10 @@ trama mcp :remove --knowledge backend db
 `mcp :add [--file <ruta>] [--name <nombre>] [--knowledge <capa>] [--dry-run]`
 nunca recibe el bloque como argumento (un argumento de más es
 `E_CLI_TOO_MANY_ARGS`). Con `--file` lee un archivo regular de como máximo 1 MiB;
-sin él, stdin. Si stdin no es terminal se lee entero. En un terminal, Trama
-muestra cómo terminar (`Ctrl+D` en Linux; `Ctrl+Z` y Enter en Windows) y lee
+sin él, stdin. Si stdin no es un terminal real (una tubería, un archivo
+redirigido, `< /dev/null` en Linux o `< NUL` en Windows) se lee entero. En un
+terminal real, Trama muestra cómo terminar (`Ctrl+D` en Linux; `Ctrl+Z` y Enter
+en Windows) y lee
 solo el bloque pegado. La primera línea no vacía, sin espacios al borde, decide
 el modo: si empieza por ```` ``` ````, lee desde esa valla Markdown hasta su
 cierre; si empieza por `{` o `"`, lee hasta que las llaves cierren sin coma
@@ -196,6 +202,40 @@ Referencias y valores por defecto:
   los bytes finales con el mismo detector. `oauth` reutiliza `convertOAuth`; lo
   que este omitiría también se rechaza. Los parámetros de los errores nunca
   repiten un valor que parezca un secreto literal.
+- **Marcadores de ejemplo.** Un valor completo es un marcador (sin distinguir
+  mayúsculas) si es `<...>` con solo letras, dígitos, espacios, `-`, `_` y `.`
+  dentro (máximo 60 caracteres), o palabras de marcador separadas por `-` o
+  `_`, opcionalmente tras un prefijo de token conocido (`sk-`, `ghp_`, `gho_`,
+  `ghu_`, `ghs_`, `github_pat_`, `glpat-`, `xox[abprs]-`, `AKIA`). El vocabulario
+  es `your`, `my`, `api`, `key`, `apikey`, `token`, `secret`, `password`,
+  `access`, `client`, `auth`, `here`, `goes`, `insert`, `replace`, `replaceme`,
+  `change`, `changeme`, `me`, `example`, `placeholder` y `xxx` (o más `x`); hace
+  falta al menos una palabra que marque (`your`, `replace`, `replaceme`,
+  `change`+`me`, `changeme`, `insert`, `example`, `placeholder`, `here` o
+  `xxx…`). `password`, `secret`, `token` o `api-key` solos no son marcadores, y
+  un token con cualquier tramo fuera del vocabulario se sigue rechazando. En
+  `mcp :add` (JSON pegado y `server.json`) un marcador que hoy se rechaza o que
+  está en una posición sensible se sustituye por `${NOMBRE}` antes de las
+  comprobaciones y nunca queda escrito: el nombre sigue las reglas actuales
+  (bandera, parámetro, variable, cabecera) y, sin contexto, es
+  `<SERVIDOR>_API_KEY` (`PASSWORD` para una contraseña de cadena de conexión),
+  único en el loom. Dentro de un texto mayor (cadena de conexión, texto JSON,
+  `--x=…`, ruta o consulta de URL, `sh -c`) se sustituye solo su tramo y el
+  resto queda igual. Un marcador en una posición no sensible y sin forma de
+  token (`--dir <ruta>`) se queda como está. Cada sustitución emite
+  `W_MCP_PLACEHOLDER` (`name`, `var`) en texto y `--json`, sin el valor. En un
+  archivo canónico escrito a mano los marcadores siguen contando como literales
+  para `loom :push`, `:link` y la máscara.
+- **Banderas negadas.** Una `--bandera` cuya primera palabra es `no` y tiene más
+  palabras (`--no-auth`, `--no-password`, `--no_token`, `--noAuth`) no es
+  sensible para la detección, la conversión (`mcp :add`, `server.json`,
+  asignaciones con separadores, banderas dentro de `sh -c`), la máscara y la
+  importación. Solo banderas: nombres de variables, cabeceras y parámetros de
+  URL no cambian. Un token reconocible en el valor se sigue detectando
+  (`--no-auth <token real>` no se acepta). Una bandera sensible seguida de un
+  valor que empieza por un solo `-` (`--api-key -abc123`) lo trata como valor; un
+  valor que empieza por `--` sigue siendo bandera y una opción corta de una
+  letra (`-v`) no es un valor; `mcp :add` aplica la misma regla.
 
 Archivos `server.json` del registro (solo en `mcp :add`; `knowledge :import`
 no cambia):
@@ -316,34 +356,98 @@ saneada.
 
 La salida informa la forma detectada, los servidores añadidos (tipo, capa,
 ruta) y cada variable (nombre, dónde se usa, definida o falta, sugerido si lo
-hay). Por cada variable que falta imprime un comando que la define, sin que
-Trama lo ejecute nunca:
+hay). Por cada variable que falta imprime un comando que oculta el valor
+mientras se escribe y la define en la sesión actual y en las nuevas, sin que
+Trama lo ejecute nunca. En Linux la forma sale de `SHELL` (el nombre base de la
+shell de inicio de sesión; cualquier valor distinto de `zsh` o `fish`, incluido
+vacío, usa la forma de Bash) y en Windows siempre se usa PowerShell. Quien use
+otra shell toma la suya de esta lista:
 
 - Linux (Bash):
   `read -rsp 'NOMBRE: ' v && echo && printf 'export NOMBRE=%q\n' "$v" >> ~/.bashrc && export NOMBRE="$v" && unset v`
-- Windows (PowerShell, sin `&&`):
-  `$v = Read-Host 'NOMBRE'; [Environment]::SetEnvironmentVariable('NOMBRE', $v, 'User'); $env:NOMBRE = $v; Remove-Variable v`
+- Linux (zsh):
+  `read -rs 'v?NOMBRE: ' && echo && printf 'export NOMBRE=%q\n' "$v" >> "${ZDOTDIR:-$HOME}/.zshrc" && export NOMBRE="$v" && unset v`
+- Linux (fish):
+  `read -s -P 'NOMBRE: ' v && set -Ux NOMBRE "$v" && set -e v`
+- Windows (PowerShell 5.1 y 7, sin `&&`):
+  `$v = (New-Object System.Net.NetworkCredential('', (Read-Host 'NOMBRE' -AsSecureString))).Password; [Environment]::SetEnvironmentVariable('NOMBRE', $v, 'User'); $env:NOMBRE = $v; Remove-Variable v`
 
-Avisa de que el comando de Bash deja el valor en texto plano en `~/.bashrc` y
-de que hay que reiniciar el agente. Sin variables lo dice. El siguiente comando
-es `trama project :link`, o `trama agent :add <agente>` si no hay agentes
+`cmd.exe` no puede ocultar la entrada: en Windows hay que usar PowerShell.
+PowerShell y fish muestran un carácter de máscara por cada carácter escrito; al
+pegar en la consola de PowerShell hay que comprobar que entró el valor
+completo.
+
+`mcp :add` avisa de que el comando de Bash deja el valor en texto plano en
+`~/.bashrc`, el de zsh en `.zshrc` (o `$ZDOTDIR/.zshrc`) y el de fish en las
+variables universales de fish (`~/.config/fish/fish_variables`), y de que hay
+que reiniciar el agente. Sin variables lo dice. El siguiente comando es
+`trama project :link`, o `trama agent :add <agente>` si no hay agentes
 activos. `W_MCP_VAR_CLAUDE_EMPTY` (`name`, `var`) avisa de que Claude Code lee
 `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `AWS_BEARER_TOKEN_BEDROCK`,
 `HTTPS_PROXY` o `NPM_TOKEN` como vacía en `url` o `headers` remotos (ejemplos de
-su documentación, no exhaustiva). `--json` devuelve los mismos datos sin
-preguntas; las listas vacías son `[]`.
+su documentación, no exhaustiva). `W_MCP_PLACEHOLDER` (`name`, `var`) avisa de
+que un marcador de ejemplo se convirtió en una referencia. `--json` devuelve
+los mismos datos sin preguntas; las listas vacías son `[]`.
 
-`mcp :show <nombre>` informa de cada capa que tiene el nombre: capa, ruta,
-definición canónica, sistemas, repositorios, confianza, baja personal,
-variables (definida o falta) y las traducciones para Claude Code y OpenCode, con
-las mismas funciones que `:link`. Antes de imprimir, en texto o `--json`,
-enmascara con `***` en `command`, `args`, `url`, `oauth` y overrides todo lo que
-`mcp :add` convertiría o rechazaría, incluidos los parámetros de consulta y
-fragmento de cualquier URL o argumento con `?` o `#` (también si empieza por una
-referencia `${NOMBRE}`), y además el valor que sigue a una bandera sensible
-aunque empiece por `-`. Un archivo inválido se informa con su motivo y
-sin contenido. Un nombre inexistente es `E_MCP_UNKNOWN`; con migración
-pendiente se comporta como `mcp :list`. No escribe nada.
+`mcp :show [--main | --knowledge <capa>] [--hide | --reveal] [<nombre>]` muestra
+un servidor o todos. Sin nombre lista todas las capas de conocimiento, `main`
+primero y el resto en orden alfabético, con un encabezado por capa; los
+servidores se ordenan por nombre y las capas sin servidores se omiten. `--main`
+equivale a `--knowledge main`, y una capa que no existe es
+`E_KNOWLEDGE_UNKNOWN` con un mensaje que nombra la capa y cómo crearla, sin
+mencionar ningún repositorio. Con nombre muestra las capas que lo tienen dentro del
+filtro; si ninguna, es `E_MCP_UNKNOWN`. Sin resultados y sin nombre imprime un
+mensaje y sale con 0 (`servers: []` en `--json`); con filtro el mensaje nombra
+la capa. `--main` con `--knowledge` y `--hide` con `--reveal` fallan con
+`E_CLI_FLAG_CONFLICT` (un booleano escrito como `=false` no cuenta). `--hide` es
+el valor por defecto.
+
+Sin nombre, cada servidor muestra capa, ruta, sistemas, repositorios, confianza,
+baja personal, variables y definición, pero no traducciones. Con nombre, además,
+muestra las traducciones de Claude Code y OpenCode, que conservan las
+referencias como las escribe `:link`. Cada variable se muestra como
+`variable NOMBRE: <estado>` con una etiqueta fija, sin traducir:
+`[DEFINED - SET]`, `[DEFINED - UNSET]` (existe y está vacía) o
+`[UNDEFINED - UNSET]`. En la definición mostrada, cada `${NOMBRE}` de esas
+variables se sustituye en su sitio (en `env`, `headers`, `args`, `url` y
+cualquier otra cadena de la definición) por `NOMBRE <estado>`; `${TRAMA_LOOM}` y
+las referencias que no están en la lista se quedan como están. La sustitución es
+de una sola pasada: un valor que contiene `${OTRA}` no se vuelve a expandir.
+
+`--reveal` muestra los valores reales: cada `${NOMBRE}` pasa a su valor, o a
+`NOMBRE <estado>` si está vacía o no existe, y la línea de la variable muestra el
+valor o el estado. También quita la máscara `***`: la definición y las
+traducciones salen de la definición sin enmascarar; los motivos de un archivo
+dañado siguen enmascarados. Las traducciones conservan siempre las referencias
+`${NOMBRE}`/`{env:NOMBRE}`, también con `--reveal`: los valores y las etiquetas
+de estado nunca las sustituyen, y solo los secretos literales de la definición
+salen sin enmascarar (con Cc/Cf escapados). Solo se acepta en un terminal real: con `--json` y
+con la salida estándar que no es un terminal (tubería, archivo, `/dev/null`,
+`NUL`) se rechaza con `E_MCP_REVEAL` (salida 2) antes de abrir el proyecto, leer
+archivos o leer variables. Los caracteres de control y de formato (categorías
+Unicode Cc y Cf, incluidos ESC, DEL, C1 y los de dirección bidireccional) nunca
+llegan crudos al terminal: en la línea de la variable salen escapados (`\n`,
+`\t`, `\u001b`, `\u202e`; un byte que no es UTF-8 como `\xNN`) y en la
+definición y las traducciones como escapes JSON, que siguen siendo válidos;
+`&`, `<` y `>` se muestran tal cual. El valor no se guarda, no se escribe en
+ningún archivo y no aparece en errores ni avisos. Un agente que crea su propio
+terminal puede usar `--reveal`, y lo revelado queda en el historial de la
+consola.
+
+Sin `--reveal` se enmascara con `***` en `command`, `args`, `url`, `oauth` y
+overrides todo lo que `mcp :add` convertiría o rechazaría, incluidos los
+parámetros de consulta y fragmento de cualquier URL o argumento con `?` o `#`
+(también si empieza por una referencia `${NOMBRE}`), y además el valor que sigue
+a una bandera sensible aunque empiece por `-`. `--json` conserva las referencias
+`${NOMBRE}` y la máscara `***` en definiciones y traducciones, añade `set` a cada
+variable y `name` a cada servidor, y deja vacío el `name` de arriba cuando no se
+pide un servidor; sin nombre no hay `claude` ni `opencode`. Un archivo dañado,
+un nombre no válido, un enlace o una carpeta se informan con su nombre y su
+motivo, sin contenido, y no detienen la lista; nunca se siguen enlaces. Un
+nombre inexistente es `E_MCP_UNKNOWN`; con migración pendiente se comporta como
+`mcp :list`. No escribe nada. `mcp :list` usa la misma máscara en su columna de
+comando o URL (texto y `--json`) y no lista agentes para un servidor omitido por
+un secreto literal.
 
 `mcp :remove <nombre> [--knowledge <capa>]` quita
 `knowledge/<capa>/mcp/<nombre>.json`. Sin `--knowledge` el nombre debe existir
@@ -400,6 +504,17 @@ ajeno, y una edición local se conserva con `W_LOCAL_EDIT`.
 - `W_MCP_OPTION_UNSUPPORTED` (`name`, `option`): solo con un agente OpenCode
   activo detectado como 1.x, para `oauth.authServerMetadataUrl` (se omite en V1)
   u `opencode.timeout` como objeto (se reduce a un número en V1).
+- `W_MCP_SECRET` (`name`, `path` = `loom/knowledge/<k>/mcp/<name>.json`): una
+  definición canónica lleva un secreto literal. Se trata como no utilizable: no
+  se pide confianza para ella, no se escribe en `.mcp.json` ni en
+  `opencode.json`, y lo que Trama había escrito para ella se retira (como con
+  `mcp :disable`). La capa ganadora se elige primero: si gana la del
+  repositorio y lleva un secreto, no se sustituye por la de `main`. El aviso
+  sale en `project :link`, `agent :add`, `loom :pull`, `mcp :enable`/`:disable`,
+  `mcp :list` y `project :doctor`, aunque el servidor no llegue a ningún agente
+  activo, en texto y `--json`, sin el valor. `project :doctor` informa del mismo
+  hallazgo y no comprueba variables ni ejecutable de ese servidor. El loom no
+  se toca, y un archivo de agente editado a mano se conserva con `W_LOCAL_EDIT`.
 
 ## Selección y confianza
 
@@ -417,7 +532,9 @@ guarda como hash de `type + command + args` **y los overrides normalizados de
 `claude`/`opencode`** en `.trama/state.json`; un comando, argumento u override
 distinto vuelve a preguntar. Sin terminal o con `--json`, un servidor sin
 confianza no se materializa y `W_MCP_UNTRUSTED` lo lista. Los remotos no
-preguntan.
+preguntan. Una definición con un secreto literal nunca se confía, escribe ni
+materializa (ver `W_MCP_SECRET`); se omite después de elegir la capa ganadora,
+nunca se sustituye por la otra capa.
 
 ```powershell
 trama mcp :list
@@ -455,8 +572,11 @@ los avisos.
   `Bearer `; cualquier otra mezcla es literal y pasa a ser una referencia nueva.
   En `args` y `url`, `${env:X}` y `{env:X}` pasan a `${X}` en su posición. Los
   secretos literales de `args` y de la consulta o fragmento de la URL se
-  sustituyen por referencias, y la definición importada siempre pasa la
-  comprobación de secretos de `loom :push`.
+  sustituyen por referencias, y la definición importada normalmente pasa la
+  comprobación de secretos de `loom :push`. `knowledge :import` no cambia en lo
+  demás: puede seguir escribiendo una definición que `loom :push` y `:link`
+  ahora rechazan (por ejemplo un literal que solo detectan las comprobaciones
+  nuevas, o un nombre que empieza por `sk-` como `sk-tools`).
 - En `args`, un argumento desnudo `Nombre: valor` es cabecera solo si `Nombre`
   cumple `^[A-Za-z][A-Za-z0-9-]*$`. `--header X`, `--header=X`, `-H X` y
   `-H=X` siempre se tratan como cabeceras de forma explícita; cualquier otro
@@ -495,25 +615,36 @@ validación real, OpenCode no vio la variable hasta reiniciar).
   cualquier campo conocido, clave de override no permitida u `oauth` con un
   campo desconocido o de tipo erróneo— con `E_FORMAT_INVALID` nombrando su ruta
   relativa y sin mostrar valores. Rechaza secretos literales con
-  `E_LOOM_SECRET_SUSPECT`: `env`/`headers` literales, credenciales de URL,
-  argumentos con nombre sensible (`--nombre=valor`, `--nombre valor`,
-  `NOMBRE=valor`), cabeceras de `--header`/`-H` con nombre sensible (separadas o
-  con `=`; un `Nombre: valor` desnudo es cabecera solo si `Nombre` cumple
-  `^[A-Za-z][A-Za-z0-9-]*$`), `Bearer <literal>`, contraseñas literales en URLs,
-  parámetros sensibles de consulta o fragmento con valor literal, y una
-  `authServerMetadataUrl`/`auth_server_metadata_url` sensible (userinfo o
-  parámetro sensible de consulta o fragmento con valor literal). No son
-  secretos los valores vacíos, `true`, `false`, `none`, `${NOMBRE}`,
-  `Bearer ${NOMBRE}` ni un valor formado solo por referencias. El mensaje nombra
-  el archivo, nunca el valor, y no se comitea nada.
+  `E_LOOM_SECRET_SUSPECT`: valores o claves literales de `env`/`headers`,
+  credenciales de URL y tokens reconocibles en cualquier parte de una URL
+  (incluida la ruta), argumentos con nombre sensible (`--nombre=valor`,
+  `--nombre valor`, `NOMBRE=valor`), valores que empiezan por un solo `-` tras
+  una bandera sensible (`--api-key -abc123`), cabeceras de `--header`/`-H` con
+  nombre sensible (separadas o con `=`; un `Nombre: valor` desnudo es cabecera
+  solo si `Nombre` cumple `^[A-Za-z][A-Za-z0-9-]*$`), `Bearer <literal>`,
+  contraseñas literales en URLs, parámetros sensibles de consulta o fragmento
+  con valor literal, tokens, cadenas de conexión (`Password=`/`Pwd=`) y texto
+  JSON con clave sensible en `args`, banderas o asignaciones incrustadas
+  (también dentro de `sh -c`) en `args`, todos los detectores aplicados también
+  a `command`, y cadenas o claves literales de `oauth` y de los overrides. No
+  son secretos los valores vacíos, `true`, `false`, `none`, `${NOMBRE}`,
+  `Bearer ${NOMBRE}` ni un valor formado solo por referencias; una bandera
+  negada (`--no-…`) no es sensible salvo que su valor lleve un token
+  reconocible. El mismo detector usan `loom :push`, la comprobación final de
+  `mcp :add`, `:link` y `project :doctor`. El mensaje nombra el archivo, nunca
+  el valor, y no se comitea nada. No se detecta `-k <secreto>`, un token sin
+  prefijo conocido en la ruta de una URL, ni un valor que empiece por `--` tras
+  una bandera sensible.
 - La `url` y las `headers` de un servidor remoto son del autor del loom: un loom
   puede pedir **cualquier** variable de entorno del miembro en esos lugares.
   Revisa el loom antes de confiar en él; la pregunta de confianza solo cubre a
   los servidores locales.
-- Trama nunca ejecuta un comando MCP. Lee el valor de una variable solo en
-  memoria para el aviso de caracteres de OpenCode (`W_MCP_VAR_CHARS`) y nunca lo
-  imprime, guarda ni registra. Los avisos de variable faltante solo comprueban
-  presencia.
+- Trama nunca ejecuta un comando MCP. De una variable comprueba la presencia,
+  salvo que `mcp :show` también mira si está vacía y, con `--reveal` en un
+  terminal real, muestra su valor; nunca lo guarda ni lo escribe. El aviso de
+  caracteres de OpenCode (`W_MCP_VAR_CHARS`) examina un valor en memoria y
+  nunca lo imprime, guarda ni registra. Los avisos de variable faltante solo
+  comprueban presencia.
 - Un proceso MCP local hereda todo el entorno del usuario, así que cualquier
   servidor local de cualquier proyecto puede leer los secretos de los demás. La
   pregunta de confianza lo dice; consulta [security.md](security.md).

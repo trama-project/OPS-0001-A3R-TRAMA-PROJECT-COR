@@ -355,7 +355,7 @@ func TestFetchRepos(t *testing.T) {
 
 	run(t, r, root, "clone", "--", apiURL, filepath.Join(root, "repos", "api"))
 
-	results, err := ops.FetchRepos(r, ops.RepoOptions{Root: root, URLPolicy: allowFile})
+	results, _, err := ops.FetchRepos(r, ops.RepoOptions{Root: root, URLPolicy: allowFile})
 	if err != nil {
 		t.Fatalf("FetchRepos: %v", err)
 	}
@@ -372,7 +372,7 @@ func TestFetchRepos(t *testing.T) {
 		t.Errorf("bot origin = %q, want %q", got, botURL)
 	}
 
-	results, err = ops.FetchRepos(r, ops.RepoOptions{Root: root, URLPolicy: allowFile})
+	results, _, err = ops.FetchRepos(r, ops.RepoOptions{Root: root, URLPolicy: allowFile})
 	if err != nil {
 		t.Fatalf("second FetchRepos: %v", err)
 	}
@@ -393,7 +393,7 @@ func TestFetchReposAllPresent(t *testing.T) {
 	writeManifest(t, root, manifest)
 	run(t, r, root, "clone", "--", apiURL, filepath.Join(root, "repos", "api"))
 
-	results, err := ops.FetchRepos(r, ops.RepoOptions{Root: root, URLPolicy: allowFile})
+	results, _, err := ops.FetchRepos(r, ops.RepoOptions{Root: root, URLPolicy: allowFile})
 	if err != nil {
 		t.Fatalf("FetchRepos: %v", err)
 	}
@@ -410,7 +410,7 @@ func TestFetchReposBadManifestURL(t *testing.T) {
 	manifest.Repos = []format.Repo{{Name: "api", URL: "file:///tmp/api", Branch: "main", Knowledge: "main"}}
 	writeManifest(t, root, manifest)
 
-	if _, err := ops.FetchRepos(r, ops.RepoOptions{Root: root}); !failure.Is(err, failure.CodeURLScheme) {
+	if _, _, err := ops.FetchRepos(r, ops.RepoOptions{Root: root}); !failure.Is(err, failure.CodeURLScheme) {
 		t.Errorf("FetchRepos without policy = %v, want E_URL_SCHEME", err)
 	}
 }

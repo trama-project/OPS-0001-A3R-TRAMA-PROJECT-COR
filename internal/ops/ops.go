@@ -3,6 +3,7 @@ package ops
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 
@@ -17,6 +18,23 @@ import (
 // MaxFileSize is the maximum size of a single file Trama imports into the loom
 // or commits in it: 100 MiB, GitHub's hard per-file limit.
 const MaxFileSize int64 = 100 * 1024 * 1024
+
+// stateFilePath is the local state file of a project.
+func stateFilePath(root string) string {
+	return filepath.Join(root, ".trama", "state.json")
+}
+
+// manifestFilePath is the manifest of a loom checkout.
+func manifestFilePath(loom string) string {
+	return filepath.Join(loom, "loom.json")
+}
+
+// isFamilyUnknown reports whether err is the readable-format error of an
+// unknown family.
+func isFamilyUnknown(err error) bool {
+	var ferr *failure.Error
+	return errors.As(err, &ferr) && ferr.Key == "error.format.family_unknown"
+}
 
 // ProjectNewOptions are the inputs of project :new.
 type ProjectNewOptions struct {

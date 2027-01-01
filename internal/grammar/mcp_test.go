@@ -48,8 +48,12 @@ func TestMCPShowRemoveGrammar(t *testing.T) {
 	if inv.Actions[0].Arg == nil || *inv.Actions[0].Arg != "db" {
 		t.Errorf("show arg = %v", inv.Actions[0].Arg)
 	}
-	if _, err := Parse([]string{"mcp", ":show"}); !failure.Is(err, failure.CodeCLIMissingArg) {
-		t.Errorf("show without arg = %v", err)
+	inv, err = Parse([]string{"mcp", ":show"})
+	if err != nil {
+		t.Fatalf("show without name should be accepted: %v", err)
+	}
+	if inv.Actions[0].Arg != nil {
+		t.Errorf("show without name arg = %v, want nil", inv.Actions[0].Arg)
 	}
 
 	inv, err = Parse([]string{"mcp", ":remove", "db"})

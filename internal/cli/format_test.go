@@ -37,7 +37,7 @@ func unknownFormatContent(t *testing.T, original []byte) []byte {
 	return re.ReplaceAll(original, []byte(`"format": "casimir-1"`))
 }
 
-func TestUnknownFamilyStopsEveryFileWithoutChanges(t *testing.T) {
+func TestUnknownFamilyWarnsAndProceedsOnStatus(t *testing.T) {
 	skipShort(t)
 
 	cases := []struct {
@@ -109,11 +109,11 @@ func TestUnknownFamilyStopsEveryFileWithoutChanges(t *testing.T) {
 			}
 
 			stdout, stderr, code := run(tc.args...)
-			want := errLine(i18n.T("en", "error.format.family_unknown", map[string]string{
-				"file": path, "found": "casimir-1", "family": "casimir", "supported": tc.supported,
+			want := warnLine(i18n.T("en", "warn.format.family_unknown", map[string]string{
+				"files": tc.rel, "family": "casimir", "supported": tc.supported,
 			}))
-			if code != 1 || stderr != want {
-				t.Errorf("%v = stdout %q / stderr %q / code %d, want stderr %q code 1", tc.args, stdout, stderr, code, want)
+			if code != 0 || stderr != want || stdout == "" {
+				t.Errorf("%v = stdout %q / stderr %q / code %d, want warning %q code 0", tc.args, stdout, stderr, code, want)
 			}
 			after, err := os.ReadFile(path)
 			if err != nil {

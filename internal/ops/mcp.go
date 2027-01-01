@@ -18,6 +18,7 @@ import (
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/loompath"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/materialize"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/mcp"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/store"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/urlnorm"
 )
 
@@ -31,6 +32,7 @@ const (
 	WMCPExeMissing        = "W_MCP_EXE_MISSING"
 	WMCPOptionUnsupported = "W_MCP_OPTION_UNSUPPORTED"
 	WMCPArgsRef           = "W_MCP_ARGS_REF"
+	WMCPSecret            = "W_MCP_SECRET"
 	DoctorMCPInvalid      = "mcp.invalid"
 	DoctorMCPRestart      = "mcp.restart"
 )
@@ -41,10 +43,18 @@ type MCPOptions struct {
 	Confirm       mcp.Confirmer
 	OpenCodeMajor int
 	GOOS          string
-	LookPath      func(string) (string, error)
-	// EnvPresent checks only whether a variable is defined; Trama never reads
-	// its value. Nil uses os.LookupEnv.
+	// Shell is the login shell path (SHELL); empty means Bash. Windows always
+	// uses PowerShell.
+	Shell    string
+	LookPath func(string) (string, error)
+	// EnvPresent checks only whether a variable is defined. Nil uses
+	// os.LookupEnv.
 	EnvPresent func(string) bool
+	// EnvValue reads a variable's value and whether it exists. It is only used
+	// by mcp :show to know whether the variable is empty and, with Reveal, to
+	// show it. When nil and EnvPresent is injected, defined comes from
+	// EnvPresent and the value is empty; otherwise os.LookupEnv is used.
+	EnvValue func(string) (string, bool)
 }
 
 type mcpAgent struct {
@@ -73,8 +83,9 @@ func (p mcpPlan) selection(agent mcpAgent, repo string, opts MCPOptions) materia
 
 // layeredDefinition is one canonical server with the knowledge that holds it.
 type layeredDefinition struct {
-	Layer string
-	Def   mcp.Definition
+	Layer  string
+	Def    mcp.Definition
+	Secret bool
 }
 
 // loadMCP reads every canonical definition of every knowledge layer. A broken
@@ -88,7 +99,7 @@ func loadMCP(root string) ([]layeredDefinition, []materialize.Warning, error) {
 	var defs []layeredDefinition
 	var warnings []materialize.Warning
 	for _, name := range names {
-		found, invalid, err := mcp.Load(loompath.File(loom, name, "mcp"))
+		found, invalid, err := mcp.LoadEntries(loompath.File(loom, name, "mcp"))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -104,8 +115,18 @@ func loadMCP(root string) ([]layeredDefinition, []materialize.Warning, error) {
 			}
 			warnings = append(warnings, materialize.Warning{Code: code, Params: params})
 		}
-		for _, def := range found {
-			defs = append(defs, layeredDefinition{Layer: name, Def: def})
+		for _, entry := range found {
+			def := entry.Def
+			secret := true
+			if marshalled, err := mcp.Marshal(def); err == nil {
+				secret = mcp.HasLiteralSecret(entry.Data) || mcp.HasLiteralSecret(marshalled)
+			}
+			rel := "loom/" + loompath.RelFile(name, "mcp", entry.File)
+			if secret {
+				warnings = append(warnings, materialize.Warning{Code: WMCPSecret,
+					Params: map[string]string{"name": def.Name, "path": rel}})
+			}
+			defs = append(defs, layeredDefinition{Layer: name, Def: def, Secret: secret})
 		}
 	}
 	return defs, warnings, nil
@@ -113,12 +134,30 @@ func loadMCP(root string) ([]layeredDefinition, []materialize.Warning, error) {
 
 // effectiveMCP returns the servers that reach one destination: main first and
 // the repository layer last, so an added layer wins a name clash.
-func effectiveMCP(layers []layeredDefinition, layer string) map[string]mcp.Definition {
-	out := map[string]mcp.Definition{}
+func effectiveMCP(layers []layeredDefinition, layer string) map[string]layeredDefinition {
+	out := map[string]layeredDefinition{}
 	for _, item := range layers {
-		if item.Layer == loompath.Main || item.Layer == layer {
-			out[item.Def.Name] = item.Def
+		if item.Layer == loompath.Main {
+			out[item.Def.Name] = item
 		}
+	}
+	if layer != loompath.Main {
+		for _, item := range layers {
+			if item.Layer == layer {
+				out[item.Def.Name] = item
+			}
+		}
+	}
+	return out
+}
+
+func usableDefinitions(layered map[string]layeredDefinition) map[string]mcp.Definition {
+	out := make(map[string]mcp.Definition, len(layered))
+	for name, item := range layered {
+		if item.Secret {
+			continue
+		}
+		out[name] = item.Def
 	}
 	return out
 }
@@ -146,10 +185,10 @@ func buildMCPPlan(root string, st *format.State, manifest format.Manifest, agent
 	for _, repo := range manifest.Repos {
 		repoLayer[repo.Name] = repo.KnowledgeName()
 	}
-	mainDefs := effectiveMCP(usable, loompath.Main)
+	mainDefs := usableDefinitions(effectiveMCP(usable, loompath.Main))
 	byRepoDefs := map[string]map[string]mcp.Definition{}
 	for _, repo := range manifest.Repos {
-		byRepoDefs[repo.Name] = effectiveMCP(usable, repoLayer[repo.Name])
+		byRepoDefs[repo.Name] = usableDefinitions(effectiveMCP(usable, repoLayer[repo.Name]))
 	}
 
 	disabled := make(map[string]bool, len(st.MCPDisabled))
@@ -178,7 +217,7 @@ func buildMCPPlan(root string, st *format.State, manifest format.Manifest, agent
 	seenUntrusted := map[string]bool{}
 	for _, item := range usable {
 		def := item.Def
-		if disabled[def.Name] || def.Type != mcp.TypeLocal || !reaches(def) {
+		if item.Secret || disabled[def.Name] || def.Type != mcp.TypeLocal || !reaches(def) {
 			continue
 		}
 		hash := mcp.TrustHash(def)
@@ -412,13 +451,14 @@ func ListMCP(root string, policy urlnorm.Policy) ([]MCPStatus, []materialize.War
 			Trusted:    def.Type != mcp.TypeLocal || st.MCPTrust[def.Name] == mcp.TrustHash(def),
 			Disabled:   disabled[def.Name],
 		}
-		resolved := mcp.ResolveLoom(def, loomDir)
+		masked := mcp.MaskDefinition(def)
 		if def.Type == mcp.TypeLocal {
+			resolved := mcp.ResolveLoom(masked, loomDir)
 			status.Target = strings.Join(append([]string{resolved.Command}, resolved.Args...), " ")
 		} else {
-			status.Target = def.URL
+			status.Target = masked.URL
 		}
-		if !status.Disabled && status.Trusted {
+		if !item.Secret && !status.Disabled && status.Trusted {
 			for _, agent := range agents {
 				if agent.Mode == "project" {
 					if item.Layer == loompath.Main {
@@ -516,6 +556,9 @@ func SetMCPEnabled(r gitx.Runner, opts MCPStateOptions) (MCPStateResult, error) 
 		st.MCPDisabled = append(st.MCPDisabled, name)
 	}
 	sort.Strings(st.MCPDisabled)
+	if err := store.EnsureWritable(stateFilePath(root)); err != nil {
+		return MCPStateResult{}, err
+	}
 	if err := saveState(root, st); err != nil {
 		return MCPStateResult{}, err
 	}
@@ -601,9 +644,10 @@ func mcpSecretSuspects(loom string, changes []string) ([]string, error) {
 	return suspects, nil
 }
 
-// isMCPPath reports knowledge/<layer>/mcp/<name>.json.
+// isMCPPath reports knowledge/<layer>/mcp/<name>.json, matching the .json
+// extension regardless of case like mcp.Load.
 func isMCPPath(clean string) bool {
 	parts := strings.Split(clean, "/")
 	return len(parts) == 4 && parts[0] == loompath.Root && parts[2] == "mcp" &&
-		format.SafeName(parts[1]) && path.Ext(parts[3]) == ".json"
+		format.SafeName(parts[1]) && strings.EqualFold(path.Ext(parts[3]), ".json")
 }

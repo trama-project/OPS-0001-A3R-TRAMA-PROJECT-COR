@@ -392,13 +392,14 @@ type sjVarAgg struct {
 }
 
 type sjBuilder struct {
-	server    string
-	otherUses map[string]bool
-	used      map[string]bool
-	origins   map[string]string
-	vars      map[string]*sjVarAgg
-	omitted   []OptionalUse
-	repeated  []string
+	server       string
+	otherUses    map[string]bool
+	used         map[string]bool
+	origins      map[string]string
+	vars         map[string]*sjVarAgg
+	omitted      []OptionalUse
+	repeated     []string
+	placeholders *placeholderCtx
 }
 
 func newSJBuilder(server string, existing []string) *sjBuilder {
@@ -406,12 +407,16 @@ func newSJBuilder(server string, existing []string) *sjBuilder {
 	for _, name := range existing {
 		other[name] = true
 	}
+	used := map[string]bool{}
+	ph := newPlaceholderCtx(server, other)
+	ph.used = used
 	return &sjBuilder{
-		server:    server,
-		otherUses: other,
-		used:      map[string]bool{},
-		origins:   map[string]string{},
-		vars:      map[string]*sjVarAgg{},
+		server:       server,
+		otherUses:    other,
+		used:         used,
+		origins:      map[string]string{},
+		vars:         map[string]*sjVarAgg{},
+		placeholders: ph,
 	}
 }
 
@@ -1279,6 +1284,10 @@ func convertSJEnvironmentVariables(server string, raw json.RawMessage, opts AddP
 		}
 		varName := b.envVarName(key)
 		secret := meta.isSecret || isSensitiveName(varName) || isSensitiveName(key)
+		if (meta.hasValue && placeholderNeedsReplacement(meta.value, secret)) ||
+			(meta.hasDefault && placeholderNeedsReplacement(meta.defaultValue, secret)) {
+			b.placeholders.record(varName)
+		}
 		suggested := sjSuggestion(varName, meta, secret)
 		choices := cleanSJChoices(meta.choices, secret)
 		required := meta.isRequired || meta.hasValue
@@ -1391,7 +1400,7 @@ func convertSJPackageArguments(server string, raw json.RawMessage, opts AddParse
 			}
 			label := valueHint
 			if meta.hasValue {
-				rawValue := meta.value
+				rawValue := b.placeholders.substituteText(meta.value)
 				kind, _ := classifyRiskyAssignment(rawValue)
 				if kind != riskyAssignmentReject && kind != riskyAssignmentRejectMixed {
 					if valueHasLiteralSecret(rawValue) || bearerEmptyTokenWithRest(rawValue) {
@@ -1472,7 +1481,12 @@ func convertSJPackageArguments(server string, raw json.RawMessage, opts AddParse
 				return nil, addError(failure.CodeMCPField, "error.mcp.field.input",
 					map[string]string{"server": safeAddParam(server), "field": "args"})
 			}
-			secretCtx := isSensitiveFlag(name) || isSensitiveName(strings.TrimLeft(name, "-"))
+			secretCtx := false
+			if strings.HasPrefix(name, "-") {
+				secretCtx = isSensitiveFlagName(strings.TrimLeft(name, "-"))
+			} else {
+				secretCtx = isSensitiveName(name)
+			}
 			if meta.hasValue {
 				if meta.value == "" {
 					out = append(out, name)
@@ -1482,6 +1496,9 @@ func convertSJPackageArguments(server string, raw json.RawMessage, opts AddParse
 					continue
 				}
 				rawValue := meta.value
+				if replaced, ok := b.placeholders.replaceValue(rawValue, "flag", strings.TrimLeft(name, "-"), secretCtx); ok {
+					rawValue = replaced
+				}
 				kind, _ := classifyRiskyAssignment(rawValue)
 				if kind != riskyAssignmentReject && kind != riskyAssignmentRejectMixed {
 					if valueHasLiteralSecret(rawValue) || bearerEmptyTokenWithRest(rawValue) {
@@ -1544,6 +1561,9 @@ func convertSJRemote(server string, option sjOption, opts AddParseOptions, b *sj
 	if err != nil {
 		return Definition{}, err
 	}
+	generatedBefore := b.placeholders.generatedSnapshot()
+	urlTemplate = b.placeholders.substituteURL(urlTemplate)
+	generated := b.placeholders.generatedSince(generatedBefore)
 	if valueHasLiteralSecret(urlTemplate) {
 		return Definition{}, addError(failure.CodeMCPSecret, "error.mcp.secret",
 			map[string]string{"server": safeAddParam(server), "field": "url"})
@@ -1565,6 +1585,9 @@ func convertSJRemote(server string, option sjOption, opts AddParseOptions, b *sj
 			return "", false, err
 		}
 		if !declared {
+			if generated[key] {
+				return "${" + key + "}", true, nil
+			}
 			return "", false, addError(failure.CodeMCPField, "error.mcp.serverjson.url_variable",
 				map[string]string{"server": safeAddParam(server), "field": "url", "variable": sjSafeDisplay(key)})
 		}
@@ -1573,6 +1596,9 @@ func convertSJRemote(server string, option sjOption, opts AddParseOptions, b *sj
 		secret := varMeta.isSecret || secretCtx || isSensitiveName(name)
 		if varMeta.hasValue {
 			val := varMeta.value
+			if placeholderNeedsReplacement(val, secret || secretCtx) {
+				b.placeholders.record(name)
+			}
 			if !secret && !hasControl(val) && !valueHasLiteralSecret(val) &&
 				!defaultValueSecret(name, defaultValue{value: val, secretCtx: secretCtx}) {
 				return val, true, nil
@@ -1736,6 +1762,12 @@ func convertSJHeaders(server string, raw json.RawMessage, opts AddParseOptions, 
 			}
 		}
 		wholeName := b.explicitName("header:"+headerName, VarName(server, headerName))
+		if hasValue && placeholderNeedsReplacement(headerValue, headerSecretCtx) {
+			b.placeholders.record(wholeName)
+		}
+		if !hasValue && headerMeta.hasDefault && placeholderNeedsReplacement(headerMeta.defaultValue, headerSecretCtx) {
+			b.placeholders.record(wholeName)
+		}
 		anyVarSecret := false
 		templateRequired := false
 		if hasValue && hasSJPlaceholder(headerValue) {
@@ -1902,7 +1934,8 @@ func finishSJServer(server string, def Definition, b *sjBuilder) (ParsedServer, 
 		return ParsedServer{}, addError(failure.CodeMCPSecret, "error.mcp.secret",
 			map[string]string{"server": safeAddParam(server), "field": "definition"})
 	}
-	return ParsedServer{Name: server, Def: def, Vars: b.finalVarUses(def)}, nil
+	return ParsedServer{Name: server, Def: def, Vars: b.finalVarUses(def),
+		PlaceholderVars: filterPlaceholderWarnings(def, b.placeholders.warnings())}, nil
 }
 
 func (b *sjBuilder) finalVarUses(def Definition) []VarUse {

@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"net/url"
 	"regexp"
 	"strings"
 )
@@ -10,9 +11,14 @@ import (
 // convert or reject are replaced by *** so no secret reaches the output.
 func MaskDefinition(d Definition) Definition {
 	out := d
-	out.Command = maskText(d.Command)
+	out.Command = maskTextSafe(d.Command)
 	out.Args = maskArgs(d.Args)
-	out.URL = maskText(d.URL)
+	for i := range out.Args {
+		if out.Args[i] != "***" && argsHaveSecret([]string{out.Args[i]}) {
+			out.Args[i] = "***"
+		}
+	}
+	out.URL = maskURLSafe(d.URL)
 	if len(d.Env) > 0 {
 		out.Env = map[string]string{}
 		for key, value := range d.Env {
@@ -46,6 +52,22 @@ func MaskDefinition(d Definition) Definition {
 		}
 	}
 	return out
+}
+
+func maskTextSafe(value string) string {
+	result := maskText(value)
+	if textHasLiteralSecret(result) {
+		return "***"
+	}
+	return result
+}
+
+func maskURLSafe(value string) string {
+	result := maskText(value)
+	if urlHasLiteralSecret(result) {
+		return "***"
+	}
+	return result
 }
 
 func maskMapKey(key string) string {
@@ -112,7 +134,7 @@ func maskArgs(args []string) []string {
 
 func maskArgValue(arg string) string {
 	if strings.HasPrefix(arg, "--") {
-		if name, value, hasEq := strings.Cut(arg[2:], "="); hasEq && isSensitiveName(name) {
+		if name, value, hasEq := strings.Cut(arg[2:], "="); hasEq && isSensitiveFlagName(name) {
 			return "--" + name + "=" + maskSensitiveAssignment(value)
 		}
 	}
@@ -190,7 +212,7 @@ func maskTextFlags(value string) string {
 			return match
 		}
 		name := strings.TrimPrefix(parts[1], "--")
-		if !isSensitiveName(name) {
+		if !isSensitiveFlagName(name) {
 			return match
 		}
 		if isNonSecretValue(parts[3]) {
@@ -371,7 +393,6 @@ func isURLTextBoundary(c byte) bool {
 
 func maskURLSecrets(raw string) string {
 	b := strings.Builder{}
-	// Rebuild around '?' and '#' while preserving prefixes.
 	head := raw
 	fragment := ""
 	hasFragment := false
@@ -387,15 +408,15 @@ func maskURLSecrets(raw string) string {
 		head = head[:q]
 		hasQuery = true
 	}
-	// Authority userinfo.
+	// Authority userinfo and path.
 	if idx := strings.Index(head, "://"); idx > 0 {
 		rest := head[idx+3:]
-		end := strings.IndexAny(rest, "/?#")
+		end := strings.IndexByte(rest, '/')
 		authority := rest
-		suffix := ""
+		path := ""
 		if end >= 0 {
 			authority = rest[:end]
-			suffix = rest[end:]
+			path = rest[end:]
 		}
 		if at := strings.LastIndex(authority, "@"); at >= 0 {
 			userinfo := authority[:at]
@@ -409,21 +430,19 @@ func maskURLSecrets(raw string) string {
 					masked[i] = "***"
 				}
 			}
-			head = head[:idx+3] + strings.Join(masked, ":") + "@" + host + suffix
+			head = head[:idx+3] + strings.Join(masked, ":") + "@" + maskBasic(host) + maskBasic(path)
 		} else {
 			head = head[:idx+3] + maskBasic(rest)
 		}
+	} else {
+		head = maskBasic(head)
 	}
 	b.WriteString(head)
 	if hasQuery {
 		b.WriteString("?" + maskParams(query))
 	}
 	if hasFragment {
-		frag := maskParams(fragment)
-		if hasQuery {
-			// fragment after query already handled; do nothing special
-		}
-		b.WriteString("#" + frag)
+		b.WriteString("#" + maskParams(fragment))
 	}
 	return b.String()
 }
@@ -436,11 +455,16 @@ func maskParams(params string) string {
 			parts[i] = maskBasic(pair)
 			continue
 		}
-		if isSensitiveName(key) && !isNonSecretValue(value) {
-			parts[i] = key + "=***"
+		maskedKey := maskBasic(key)
+		decodedKey, err := url.QueryUnescape(key)
+		if err != nil {
+			decodedKey = key
+		}
+		if isSensitiveName(decodedKey) && !isNonSecretValue(value) {
+			parts[i] = maskedKey + "=***"
 			continue
 		}
-		parts[i] = key + "=" + maskBasic(value)
+		parts[i] = maskedKey + "=" + maskBasic(value)
 	}
 	return strings.Join(parts, "&")
 }
@@ -465,24 +489,27 @@ func maskRawValue(value any, sensitiveKey bool, oauthOverride bool) any {
 		if isRef(typed) {
 			return typed
 		}
-		if oauthOverride && !sensitiveKey {
+		var masked string
+		switch {
+		case oauthOverride && !sensitiveKey:
 			// scope stays literal in overrides; everything else literal is
 			// what mcp :add would turn into a reference.
 			if strings.Contains(typed, "://") {
-				return maskText(typed)
+				masked = maskText(typed)
+			} else {
+				return "***"
 			}
+		case sensitiveKey && !isNonSecretValue(typed):
 			return "***"
-		}
-		if sensitiveKey && !isNonSecretValue(typed) {
-			return "***"
-		}
-		if typed == "true" || typed == "false" || typed == "none" || typed == "" {
+		case typed == "true" || typed == "false" || typed == "none" || typed == "":
 			return typed
+		default:
+			masked = maskText(typed)
 		}
-		if strings.Contains(typed, "://") && sensitiveKey {
-			return maskText(typed)
+		if textHasLiteralSecret(masked) {
+			return "***"
 		}
-		return maskText(typed)
+		return masked
 	case map[string]any:
 		out := map[string]any{}
 		for key, item := range typed {

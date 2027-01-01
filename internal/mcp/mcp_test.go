@@ -148,6 +148,16 @@ func TestParseInvalid(t *testing.T) {
 	}
 }
 
+func TestParseUnknownFamilyReadsKnownShape(t *testing.T) {
+	def, err := Parse([]byte(`{"format":"casimir-1","type":"local","command":"npx"}`))
+	if err != nil {
+		t.Fatalf("Parse unknown family = %v, want readable", err)
+	}
+	if def.Format.Family != "casimir" || def.Format.Version != 1 {
+		t.Errorf("format = %s, want casimir-1", def.Format.String())
+	}
+}
+
 func TestNormalizeJSONC(t *testing.T) {
 	input := `{
   // a line comment
@@ -660,7 +670,6 @@ func TestParseFormatErrors(t *testing.T) {
 		{"zero", `{"format":0,"type":"local","command":"npx"}`, "missing format"},
 		{"absent", `{"type":"local","command":"npx"}`, "missing format"},
 		{"null", `{"format":null,"type":"local","command":"npx"}`, "missing format"},
-		{"unknown family", `{"format":"casimir-1","type":"local","command":"npx"}`, "unsupported format casimir-1"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

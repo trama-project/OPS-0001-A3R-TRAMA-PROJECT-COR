@@ -13,12 +13,34 @@
 - **Paths with spaces**: supported everywhere; generated Claude imports escape
   spaces with `\ `.
 - **Git credentials**: Trama never stores credentials. Network commands inherit
-  the terminal when stdin is one; otherwise git runs with
+  the terminal when stdin is a real terminal; a pipe, a redirected file,
+  `< /dev/null` (Linux) or `< NUL` (Windows) is not one, and git runs with
   `GIT_TERMINAL_PROMPT=0`.
+- **Choosing SSH or HTTPS when joining**: `project :join` and `repo :fetch`
+  accept `--transport ssh|https` for new clones; nothing is remembered and
+  without the option each URL is cloned as written. With `--transport ssh`,
+  `https://host[:443]/path` becomes `git@host:path`; with `--transport https`,
+  `git@host:path`, `ssh://git@host[:22]/path` and `ssh://host[:22]/path` become
+  `https://host/path`; host and path stay as written, including `.git`. A URL
+  already in the requested transport is used as written without warning. It
+  does not convert non-default ports, another SSH user, IPv6 hosts, paths
+  starting with `~` (or `/` in `git@host:path`), paths with `%`, `?`, `#` or
+  `\`, or other schemes: it clones them as written and warns
+  `W_TRANSPORT_UNCHANGED`. Azure DevOps and hosts whose SSH path differs from
+  the HTTPS path are not supported. The converted URL only goes to `git clone`
+  and its `origin`; `loom.json`, pointers and `state.json` keep the original
+  URL, and a later `repo :add` writes this member's loom `origin` URL into the
+  pointer, as before. `pushInsteadOf` is safe (with `--transport https` the
+  clone uses HTTPS and pushes follow the rule; with `--transport ssh`
+  everything uses SSH); `url.insteadOf` rewrites even the chosen form and, like
+  SSH host aliases, is not recommended.
 - **Behind the remote**: `loom :push` answers `E_LOOM_BEHIND`; run
   `loom :pull` first.
 - **Dirty loom**: `loom :pull` answers `E_LOOM_DIRTY`; commit with `loom :push`
-  or discard the changes manually.
+  or discard the changes manually. `project :migrate` (also `--dry-run`) only
+  asks for a clean loom, and only checks that it is not behind `origin`, when a
+  file under `loom/` is pending; with only state, pointers or the global
+  configuration pending it migrates them without inspecting the loom.
 - **Agent file not updated**: a tracked or unmanaged target is never overwritten
   (`W_TARGET_TRACKED`/`W_TARGET_EXISTS`); a locally edited copy is kept
   (`W_LOCAL_EDIT`). Check `project :doctor`.
@@ -30,16 +52,43 @@
   non-object root, unknown top-level field, wrong type in a known field,
   override key not allowed, or `oauth` with an unknown field or wrong type —
   with `E_FORMAT_INVALID` naming the path and
-  without showing values, so secrets are not published unchecked; a newer
-  `format` still needs a newer Trama (`E_FORMAT_NEWER`). `project :migrate`
+  without showing values, so secrets are not published unchecked; a newer known
+  `format` still needs a newer Trama (`E_FORMAT_NEWER`), while a readable
+  unknown-family file warns `W_FORMAT_FAMILY_UNKNOWN` and is used and an
+  unreadable one stops with `E_FORMAT_NEWER` without counting as damaged (its
+  materialization is kept). `project :migrate`
   (also `--dry-run`) warns `W_MCP_ARGS_REF` for a pending definition whose
   `args` contains a `${` that is not `${NAME}`; it does not show the argument or
   block the migration, but fix those arguments before linking.
 - **Migration fails after some commits**: `E_MIGRATE_FAILED` tells which
   repositories were committed (`confirmed`) and which pointers were restored
-  (`pending`), with the backup path. Run `trama loom :push` and then
-  `trama project :migrate` again. A failed push only warns `W_PUSH_FAILED` with
-  the repository name and the migration continues.
+  (`pending`), with the backup path. Run `trama project :migrate` again; if no
+  loom file is pending it finishes the remaining pointers without requiring a
+  clean loom and leaves the loom as it was. Publish the migrated loom with
+  `trama loom :push` when ready. A failed push only warns `W_PUSH_FAILED` with
+  the repository name and the migration continues; repeating
+  `project :migrate` once up to date retries unpushed pointer migration commits
+  (never with `--dry-run`) and warns again if it still fails or is skipped. A
+  migration commit already present in a remote reference is not reported again
+  (`git log --format=%s HEAD --not --remotes`), even on a branch without
+  upstream.
+- **Up-to-date migrate reminds to publish the loom**: on an up-to-date run,
+  `project :migrate` prints the `trama loom :push` reminder (and `--json` sets
+  `loom_unpublished: true`) when a modified versioned loom format file
+  (`loom.json`, a knowledge `knowledge.json`, a canonical MCP file or the
+  ledger) has a working `format` newer than `HEAD`. After `loom :push` it
+  disappears; an unrelated loom change or a modification that does not raise
+  the format does not trigger it. A read error counts as false and never stops
+  the command.
+- **Unknown format family in a project**: a readable file of an unknown family
+  (for example `casimir-1`) warns `W_FORMAT_FAMILY_UNKNOWN` once per command and
+  family, naming every file, and read-only commands, `project :link` when it
+  does not write that file, `project :status` and `project :doctor` continue.
+  An unreadable file, any command that would write or delete one of those files,
+  `project :migrate` (also `--dry-run`) and `loom :push` stop with
+  `E_FORMAT_NEWER` before any effect. `cherenkov-2` still stops every command.
+  The global configuration keeps being ignored with its own warning and without
+  `W_FORMAT_FAMILY_UNKNOWN`.
 - **Commands stop with `E_MIGRATE_PENDING`**: the project has old files. Run
   `trama project :migrate`; `project :doctor` and `project :status` only warn,
   and `loom :pull`, `loom :push` (warns), `project :join`, `help`, `--version`,
@@ -55,8 +104,10 @@
 - **Global config migration**: `project :migrate` also migrates the config with a
   `config.json.bak`; a damaged, missing or unknown-family config is ignored, and
   a write failure only warns `W_CONFIG_WRITE_FAILED` without undoing the project
-  migration. Rerunning `project :migrate` on a migrated project says up to date
-  without touching any byte or creating a backup.
+  migration. If only the global config (or state, or pointers) is pending, the
+  loom may be dirty or behind and the migration still runs. Rerunning
+  `project :migrate` on a migrated project says up to date without touching any
+  byte or creating a backup.
 - **MCP variable missing**: materialization warns `W_MCP_VAR_MISSING` for each
   undefined referenced variable of a server that reaches an active agent
   (`project :link` and every command reusing the MCP plan, text and `--json`,
@@ -79,6 +130,11 @@
   `trama agent :add <agent>` if no agent is active). `mcp :remove` without a
   terminal refuses; with `--json` it cancels and deletes nothing. `mcp :show`
   masks secrets with `***`; a damaged file only shows its reason.
+- **Revealing MCP values**: `mcp :show --reveal` only works on a real terminal
+  and never with `--json`; otherwise it fails with `E_MCP_REVEAL`. In Git
+  Bash/mintty standard output is a pipe, so use PowerShell or `cmd.exe`. What
+  is revealed stays in the console history; an agent that creates its own
+  terminal can request it.
 - **Claude Code reads a remote credential as empty**: `mcp :add` warns
   `W_MCP_VAR_CLAUDE_EMPTY` (`name`, `var`) for `ANTHROPIC_API_KEY`,
   `ANTHROPIC_AUTH_TOKEN`, `AWS_BEARER_TOKEN_BEDROCK`, `HTTPS_PROXY` or

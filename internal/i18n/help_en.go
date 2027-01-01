@@ -60,12 +60,13 @@ var helpEn = map[string]string{
 	"help.examples.project.new":        "trama project :new demo\ntrama project :new --loom-remote https://github.com/x/loom demo",
 	"help.related.project.new":         "project :join, project :link, repo :add",
 
-	"help.long.project.join":     "Join an existing loom: clone it, read loom.json and clone every repository in the manifest. With --from repo, discover the loom from a repository pointer.",
-	"help.arg.project.join":      "URL of the loom (or of a code repository when --from repo is used).",
-	"help.mod.project.join.from": "Source to clone: the loom itself or a code repository whose Trama pointer names the loom.",
-	"help.mod.project.join.dir":  "Parent folder where the project folder is created; the folder name comes from loom.json.",
-	"help.examples.project.join": "trama project :join --dir . https://github.com/x/loom\ntrama project :join --from repo --dir C:/work https://github.com/x/api",
-	"help.related.project.join":  "project :new, repo :fetch, agent :add",
+	"help.long.project.join":          "Join an existing loom: clone it, read loom.json and clone every repository in the manifest. With --from repo, discover the loom from a repository pointer. --transport ssh|https converts the URLs used for the clones without changing loom.json or pointers; URLs that cannot be converted are cloned as written with W_TRANSPORT_UNCHANGED.",
+	"help.arg.project.join":           "URL of the loom (or of a code repository when --from repo is used).",
+	"help.mod.project.join.from":      "Source to clone: the loom itself or a code repository whose Trama pointer names the loom.",
+	"help.mod.project.join.dir":       "Parent folder where the project folder is created; the folder name comes from loom.json.",
+	"help.mod.project.join.transport": "Clone URL transport: ssh or https; without it the URL is cloned as written.",
+	"help.examples.project.join":      "trama project :join --dir . https://github.com/x/loom\ntrama project :join --from repo --dir C:/work https://github.com/x/api\ntrama project :join --transport ssh --dir . https://github.com/x/loom",
+	"help.related.project.join":       "project :new, repo :fetch, agent :add",
 
 	"help.long.project.link":        "Re-materialize every active agent from the local loom, rebuild generated command, subagent and builtin copies unconditionally, and prune stale materializations that Trama owns.",
 	"help.mod.project.link.missing": "What to do with manifest repositories that have no clone: ask, fetch them or abort.",
@@ -84,7 +85,7 @@ var helpEn = map[string]string{
 	"help.examples.project.doctor": "trama project :doctor\ntrama --json project :doctor",
 	"help.related.project.doctor":  "project :status, project :migrate, project :builtins",
 
-	"help.long.project.migrate":        "Back up the project files and apply pending format migrations to state, manifest, knowledge, MCP definitions, pointers, the import ledger and the global configuration, then re-materialize. Requires a clean loom that is not behind origin.",
+	"help.long.project.migrate":        "Back up the project files and apply pending format migrations to state, manifest, knowledge, MCP definitions, pointers, the import ledger and the global configuration, then re-materialize. The loom must be clean and not behind origin only when a file under loom/ is pending. When up to date it retries unpushed pointer migration commits (never with --dry-run) and reminds you to publish the loom when a modified versioned format file has a format newer than the one in HEAD.",
 	"help.mod.project.migrate.dry-run": "Print the migration plan without creating a backup or writing anything.",
 	"help.examples.project.migrate":    "trama project :migrate\ntrama project :migrate --dry-run",
 	"help.related.project.migrate":     "loom :push, loom :pull, project :status",
@@ -99,9 +100,9 @@ var helpEn = map[string]string{
 	"help.examples.loom.pull": "trama loom :pull\ntrama --json loom :pull",
 	"help.related.loom.pull":  "loom :push, repo :fetch, project :status",
 
-	"help.long.loom.push":        "Commit the loom changes with the template message (or --message) after the secret check and push the current branch without force. Pending migrations are shown as a warning, not an error.",
-	"help.mod.loom.push.message": "Commit subject to use instead of the template message.",
-	"help.examples.loom.push":    "trama loom :push\ntrama loom :push --message \"chore(loom): update knowledge\"",
+	"help.long.loom.push":        `Commit the loom changes with the template message (or --message) after the secret check and push the current branch without force. Changed files over 100 MB are refused before committing. Pending migrations are shown as a warning, not an error. To write --message on several lines in bash or PowerShell, write --message ", press Enter, type each line, and close with " (the closing quote does not have to be on its own line); a blank line after the first line keeps the first line as the commit title. In bash and in PowerShell a literal $ requires a '...' message, and to write inner quotes over several lines, open with --message ' and close with '. In bash a quote inside a "..." message is written \", or use a '...' message with a plain " (a \" inside '...' keeps the backslash). In Windows PowerShell 5.1 a quote inside the message is written \" and works only inside a '...' message: a plain " inside '...' is lost silently; PowerShell 7.3 or later passes a plain " inside '...' as is, without a backslash. cmd.exe cannot write a multiline message, use PowerShell instead; an unclosed quote on Windows fails with E_CLI_UNCLOSED_QUOTE before anything is committed, except with --help. CRLF and lone CR become LF, a blank message is rejected before staging, committing or pushing, and lines starting with # are kept.`,
+	"help.mod.loom.push.message": `Commit message to use instead of the template message; it may span several lines.`,
+	"help.examples.loom.push":    "trama loom :push\ntrama loom :push --message \"chore(loom): update knowledge\"\ntrama loom :push --message 'docs: cost $5'",
 	"help.related.loom.push":     "loom :pull, project :migrate, repo :check",
 
 	"help.long.loom.relocate":        "Change the loom origin URL and rewrite every repository pointer with a scoped commit and the push lock. Resumable through pendingRelocation; repositories without a clone are reported.",
@@ -117,9 +118,10 @@ var helpEn = map[string]string{
 	"help.examples.repo.add": "trama repo :add https://github.com/x/api\ntrama repo :add --name api https://github.com/x/api",
 	"help.related.repo.add":  "repo :fetch, repo :remove, repo :list",
 
-	"help.long.repo.fetch":     "Clone the manifest repositories whose local clone is missing. A failing clone does not stop the others.",
-	"help.examples.repo.fetch": "trama repo :fetch\ntrama --json repo :fetch",
-	"help.related.repo.fetch":  "repo :add, repo :list, project :join",
+	"help.long.repo.fetch":          "Clone the manifest repositories whose local clone is missing. --transport ssh|https converts the URLs used for the clones; existing clones are not touched and URLs that cannot be converted are cloned as written with W_TRANSPORT_UNCHANGED. A failing clone does not stop the others.",
+	"help.mod.repo.fetch.transport": "Clone URL transport: ssh or https; without it each URL is cloned as written.",
+	"help.examples.repo.fetch":      "trama repo :fetch\ntrama --json repo :fetch\ntrama repo :fetch --transport https",
+	"help.related.repo.fetch":       "repo :add, repo :list, project :join",
 
 	"help.long.repo.remove":     "Remove the repository pointer with a scoped commit and drop the entry from loom.json. The clone is never deleted.",
 	"help.arg.repo.remove":      "Name of the repository to remove from the manifest.",
@@ -240,10 +242,10 @@ var helpEn = map[string]string{
 	"help.related.knowledge.remove":  "knowledge :new, knowledge :assign",
 
 	"help.action.mcp.add":    "define an MCP server from a pasted block or file",
-	"help.action.mcp.show":   "show a server's definition, variables and agent translations",
+	"help.action.mcp.show":   "show one or every server's definition, variables and translations",
 	"help.action.mcp.remove": "remove an MCP server after confirmation",
 
-	"help.long.mcp.add":          "Read a JSON or JSONC block (from stdin, a pasted block or --file) or an MCP registry server.json, convert it to the canonical format with variable references and write knowledge/<layer>/mcp/<name>.json without touching agent files, state or trust. server.json accepts schema versions 2025-09-16 to 2025-12-11, npm (stdio) packages as npx and streamable-http remotes; with a terminal it asks which option to use and which optional variables to include.",
+	"help.long.mcp.add":          "Read a JSON or JSONC block (from stdin, a pasted block or --file) or an MCP registry server.json, convert it to the canonical format with variable references and write knowledge/<layer>/mcp/<name>.json without touching agent files, state or trust. Literal secrets are rejected and placeholder markers become variable references; for each missing variable it prints a command that hides the value while typing. server.json accepts schema versions 2025-09-16, 2025-09-29, 2025-10-11, 2025-10-17 and 2025-12-11, npm (stdio) packages as npx and streamable-http remotes; with a terminal it asks which block or server.json option to use and which optional variables to include.",
 	"help.mod.mcp.add.file":      "Read the block from this file instead of stdin.",
 	"help.mod.mcp.add.name":      "Name for a single unnamed server, replace the name of the only server in the block, or override the server.json derived name.",
 	"help.mod.mcp.add.knowledge": "Knowledge layer that receives the server.",
@@ -251,10 +253,14 @@ var helpEn = map[string]string{
 	"help.examples.mcp.add":      "trama mcp :add --file readme.md --name db\ntrama mcp :add --file server.json\ntrama mcp :add --knowledge backend --dry-run",
 	"help.related.mcp.add":       "mcp :show, mcp :remove, knowledge :import",
 
-	"help.long.mcp.show":     "Show every layer that holds an MCP server with its path, canonical definition (secrets masked), systems, repositories, trust, personal opt-out, variables and translations for Claude Code and OpenCode. Never writes anything.",
-	"help.arg.mcp.show":      "Name of the MCP server to show.",
-	"help.examples.mcp.show": "trama mcp :show db\ntrama --json mcp :show db",
-	"help.related.mcp.show":  "mcp :add, mcp :list, mcp :disable",
+	"help.long.mcp.show":          "Show one MCP server, or every server grouped by knowledge layer (main first, then alphabetical); --main and --knowledge <layer> filter by layer. Shows each server's path, canonical definition (secrets masked), systems, repositories, trust, personal opt-out and variables; damaged files, invalid names, links and folders are reported by name and reason and links are never followed. When a name is given it also shows the translations for Claude Code and OpenCode; translations are omitted without a name. Each variable shows a fixed status label: [DEFINED - SET], [DEFINED - UNSET] or [UNDEFINED - UNSET]. Empty results without a name print a message and exit 0. --hide is the default; --reveal shows real values only on a real terminal and is refused with --json or when stdout is not a terminal. Never writes anything.",
+	"help.arg.mcp.show":           "Optional name of the MCP server to show. When omitted, every server of every layer is listed.",
+	"help.mod.mcp.show.main":      "Show only servers in the main layer.",
+	"help.mod.mcp.show.knowledge": "Show only servers in this knowledge layer.",
+	"help.mod.mcp.show.hide":      "Show only variable states and hide values.",
+	"help.mod.mcp.show.reveal":    "Show variable values; only on a real terminal and never with --json.",
+	"help.examples.mcp.show":      "trama mcp :show\ntrama mcp :show db\ntrama mcp :show --knowledge backend\ntrama mcp :show --reveal db\ntrama --json mcp :show db",
+	"help.related.mcp.show":       "mcp :add, mcp :list, mcp :disable",
 
 	"help.long.mcp.remove":          "Remove one canonical MCP server file after confirmation. Without --knowledge it is removed only when exactly one layer holds it; damaged files can be removed too, but links and folders are refused.",
 	"help.arg.mcp.remove":           "Name of the MCP server to remove.",
@@ -262,7 +268,7 @@ var helpEn = map[string]string{
 	"help.examples.mcp.remove":      "trama mcp :remove db\ntrama mcp :remove --knowledge backend db",
 	"help.related.mcp.remove":       "mcp :add, mcp :show, mcp :list",
 
-	"help.long.mcp.list":     "List the canonical MCP servers with layer, effective repositories, command or URL, references, trust, personal opt-out and receiving agents.",
+	"help.long.mcp.list":     "List the canonical MCP servers with layer, effective repositories, command or URL (masked as in mcp :show), references, trust, personal opt-out and receiving agents.",
 	"help.examples.mcp.list": "trama mcp :list\ntrama --json mcp :list",
 	"help.related.mcp.list":  "mcp :disable, mcp :enable, project :doctor",
 
@@ -332,6 +338,8 @@ var helpEn = map[string]string{
 	"complete.value.no":         "keep the files",
 	"complete.value.true":       "true",
 	"complete.value.false":      "false",
+	"complete.value.ssh":        "clone over SSH",
+	"complete.value.https":      "clone over HTTPS",
 	"complete.value.en":         "English",
 	"complete.value.es":         "Spanish",
 	"complete.value.powershell": "PowerShell (5.1 and 7)",

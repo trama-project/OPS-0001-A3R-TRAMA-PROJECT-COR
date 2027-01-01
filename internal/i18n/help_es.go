@@ -60,12 +60,13 @@ var helpEs = map[string]string{
 	"help.examples.project.new":        "trama project :new demo\ntrama project :new --loom-remote https://github.com/x/loom demo",
 	"help.related.project.new":         "project :join, project :link, repo :add",
 
-	"help.long.project.join":     "Se une a un loom existente: lo clona, lee loom.json y clona cada repositorio del manifest. Con --from repo, descubre el loom desde el puntero de un repositorio.",
-	"help.arg.project.join":      "URL del loom (o de un repositorio de código cuando se usa --from repo).",
-	"help.mod.project.join.from": "Origen a clonar: el propio loom o un repositorio de código cuyo puntero de Trama nombra el loom.",
-	"help.mod.project.join.dir":  "Carpeta padre donde se crea la carpeta del proyecto; el nombre sale de loom.json.",
-	"help.examples.project.join": "trama project :join --dir . https://github.com/x/loom\ntrama project :join --from repo --dir C:/work https://github.com/x/api",
-	"help.related.project.join":  "project :new, repo :fetch, agent :add",
+	"help.long.project.join":          "Se une a un loom existente: lo clona, lee loom.json y clona cada repositorio del manifest. Con --from repo, descubre el loom desde el puntero de un repositorio. --transport ssh|https convierte las URL usadas para los clones sin cambiar loom.json ni los punteros; las URL que no se pueden convertir se clonan tal cual con W_TRANSPORT_UNCHANGED.",
+	"help.arg.project.join":           "URL del loom (o de un repositorio de código cuando se usa --from repo).",
+	"help.mod.project.join.from":      "Origen a clonar: el propio loom o un repositorio de código cuyo puntero de Trama nombra el loom.",
+	"help.mod.project.join.dir":       "Carpeta padre donde se crea la carpeta del proyecto; el nombre sale de loom.json.",
+	"help.mod.project.join.transport": "Transporte de la URL de clonado: ssh o https; sin él la URL se clona tal cual.",
+	"help.examples.project.join":      "trama project :join --dir . https://github.com/x/loom\ntrama project :join --from repo --dir C:/work https://github.com/x/api\ntrama project :join --transport ssh --dir . https://github.com/x/loom",
+	"help.related.project.join":       "project :new, repo :fetch, agent :add",
 
 	"help.long.project.link":        "Re-materializa todos los agentes activos desde el loom local, reconstruye siempre las copias generadas de comandos, subagentes y builtins, y poda las materializaciones obsoletas de Trama.",
 	"help.mod.project.link.missing": "Qué hacer con los repositorios del manifest sin clon: preguntar, clonarlos o abortar.",
@@ -84,7 +85,7 @@ var helpEs = map[string]string{
 	"help.examples.project.doctor": "trama project :doctor\ntrama --json project :doctor",
 	"help.related.project.doctor":  "project :status, project :migrate, project :builtins",
 
-	"help.long.project.migrate":        "Hace copia de seguridad de los archivos del proyecto y aplica las migraciones de formato pendientes a estado, manifest, conocimiento, definiciones MCP, punteros, el registro de importaciones y la configuración global, y re-materializa. Exige un loom limpio y no atrasado respecto a origin.",
+	"help.long.project.migrate":        "Hace copia de seguridad de los archivos del proyecto y aplica las migraciones de formato pendientes a estado, manifest, conocimiento, definiciones MCP, punteros, el registro de importaciones y la configuración global, y re-materializa. El loom debe estar limpio y no atrasado respecto a origin solo cuando hay un archivo bajo loom/ pendiente. Cuando el proyecto está al día, reintenta los commits de puntero sin publicar (nunca con --dry-run) y recuerda publicar el loom cuando un archivo versionado de formato modificado tiene un formato más nuevo que el de HEAD.",
 	"help.mod.project.migrate.dry-run": "Muestra el plan de migración sin crear copia ni escribir nada.",
 	"help.examples.project.migrate":    "trama project :migrate\ntrama project :migrate --dry-run",
 	"help.related.project.migrate":     "loom :push, loom :pull, project :status",
@@ -99,9 +100,9 @@ var helpEs = map[string]string{
 	"help.examples.loom.pull": "trama loom :pull\ntrama --json loom :pull",
 	"help.related.loom.pull":  "loom :push, repo :fetch, project :status",
 
-	"help.long.loom.push":        "Comitea los cambios del loom con el mensaje de plantilla (o --message) tras comprobar secretos y empuja la rama actual sin forzar. Las migraciones pendientes se muestran como aviso, no como error.",
-	"help.mod.loom.push.message": "Asunto del commit en lugar del mensaje de plantilla.",
-	"help.examples.loom.push":    "trama loom :push\ntrama loom :push --message \"chore(loom): update knowledge\"",
+	"help.long.loom.push":        `Comitea los cambios del loom con el mensaje de plantilla (o --message) tras comprobar secretos y empuja la rama actual sin forzar. Los archivos cambiados de más de 100 MB se rechazan antes de comitear. Las migraciones pendientes se muestran como aviso, no como error. Para escribir --message en varias líneas en bash o PowerShell, escribe --message ", pulsa Enter, escribe cada línea y cierra con " (la comilla de cierre no tiene que ir sola en su línea); una línea en blanco tras la primera deja la primera como título del commit. En bash y en PowerShell un $ literal exige un mensaje entre '...', y para escribir comillas interiores en varias líneas abre con --message ' y cierra con '. En bash una comilla dentro de un mensaje "..." se escribe \", o usa un mensaje entre '...' con una " normal (un \" dentro de '...' conserva la barra). En Windows PowerShell 5.1 una comilla dentro del mensaje se escribe \" y solo funciona dentro de un mensaje entre '...': una " normal dentro de '...' se pierde sin aviso; PowerShell 7.3 o posterior pasa una " normal dentro de '...' tal cual, sin barra. cmd.exe no permite un mensaje en varias líneas, usa PowerShell en su lugar; una comilla sin cerrar en Windows falla con E_CLI_UNCLOSED_QUOTE antes de comitear nada, salvo con --help. CRLF y CR sueltos pasan a LF, un mensaje en blanco se rechaza antes de preparar el índice, comitear o empujar, y las líneas que empiezan por # se conservan.`,
+	"help.mod.loom.push.message": `Mensaje del commit en lugar del de plantilla; puede ocupar varias líneas.`,
+	"help.examples.loom.push":    "trama loom :push\ntrama loom :push --message \"chore(loom): update knowledge\"\ntrama loom :push --message 'docs: cuesta $5'",
 	"help.related.loom.push":     "loom :pull, project :migrate, repo :check",
 
 	"help.long.loom.relocate":        "Cambia la URL de origin del loom y reescribe cada puntero de repositorio con un commit acotado y el candado de push. Reanudable mediante pendingRelocation; los repositorios sin clon se avisan.",
@@ -117,9 +118,10 @@ var helpEs = map[string]string{
 	"help.examples.repo.add": "trama repo :add https://github.com/x/api\ntrama repo :add --name api https://github.com/x/api",
 	"help.related.repo.add":  "repo :fetch, repo :remove, repo :list",
 
-	"help.long.repo.fetch":     "Clona los repositorios del manifest cuyo clon local falta. Un clon fallido no detiene a los demás.",
-	"help.examples.repo.fetch": "trama repo :fetch\ntrama --json repo :fetch",
-	"help.related.repo.fetch":  "repo :add, repo :list, project :join",
+	"help.long.repo.fetch":          "Clona los repositorios del manifest cuyo clon local falta. --transport ssh|https convierte las URL usadas para los clones; los clones existentes no se tocan y las URL que no se pueden convertir se clonan tal cual con W_TRANSPORT_UNCHANGED. Un clon fallido no detiene a los demás.",
+	"help.mod.repo.fetch.transport": "Transporte de la URL de clonado: ssh o https; sin él cada URL se clona tal cual.",
+	"help.examples.repo.fetch":      "trama repo :fetch\ntrama --json repo :fetch\ntrama repo :fetch --transport https",
+	"help.related.repo.fetch":       "repo :add, repo :list, project :join",
 
 	"help.long.repo.remove":     "Quita el puntero del repositorio con un commit acotado y elimina la entrada de loom.json. El clon nunca se borra.",
 	"help.arg.repo.remove":      "Nombre del repositorio a quitar del manifest.",
@@ -240,10 +242,10 @@ var helpEs = map[string]string{
 	"help.related.knowledge.remove":  "knowledge :new, knowledge :assign",
 
 	"help.action.mcp.add":    "definir un servidor MCP a partir de un bloque pegado o un archivo",
-	"help.action.mcp.show":   "mostrar la definición, variables y traducciones de un servidor",
+	"help.action.mcp.show":   "mostrar la definición, variables y traducciones de uno o de todos los servidores",
 	"help.action.mcp.remove": "borrar un servidor MCP tras confirmar",
 
-	"help.long.mcp.add":          "Lee un bloque JSON o JSONC (de stdin, pegado o con --file) o un server.json del registro MCP, lo convierte al formato canónico con referencias a variables y escribe knowledge/<capa>/mcp/<nombre>.json sin tocar archivos de agentes, estado ni confianza. server.json admite las versiones de esquema 2025-09-16 a 2025-12-11, paquetes npm (stdio) como npx y remotos streamable-http; con terminal pregunta qué opción usar y qué variables opcionales incluir.",
+	"help.long.mcp.add":          "Lee un bloque JSON o JSONC (de stdin, pegado o con --file) o un server.json del registro MCP, lo convierte al formato canónico con referencias a variables y escribe knowledge/<capa>/mcp/<nombre>.json sin tocar archivos de agentes, estado ni confianza. Los secretos literales se rechazan y los marcadores de ejemplo pasan a referencias; por cada variable que falta imprime un comando que oculta el valor al escribirlo. server.json admite las versiones de esquema 2025-09-16, 2025-09-29, 2025-10-11, 2025-10-17 y 2025-12-11, paquetes npm (stdio) como npx y remotos streamable-http; con terminal pregunta qué bloque u opción de server.json usar y qué variables opcionales incluir.",
 	"help.mod.mcp.add.file":      "Leer el bloque de este archivo en lugar de stdin.",
 	"help.mod.mcp.add.name":      "Nombre para un único servidor sin nombre, reemplazar el nombre del único servidor del bloque o sustituir el nombre derivado de server.json.",
 	"help.mod.mcp.add.knowledge": "Capa de conocimiento que recibe el servidor.",
@@ -251,10 +253,14 @@ var helpEs = map[string]string{
 	"help.examples.mcp.add":      "trama mcp :add --file readme.md --name db\ntrama mcp :add --file server.json\ntrama mcp :add --knowledge backend --dry-run",
 	"help.related.mcp.add":       "mcp :show, mcp :remove, knowledge :import",
 
-	"help.long.mcp.show":     "Muestra cada capa que tiene un servidor MCP con su ruta, definición canónica (secretos enmascarados), sistemas, repositorios, confianza, baja personal, variables y traducciones para Claude Code y OpenCode. Nunca escribe nada.",
-	"help.arg.mcp.show":      "Nombre del servidor MCP a mostrar.",
-	"help.examples.mcp.show": "trama mcp :show db\ntrama --json mcp :show db",
-	"help.related.mcp.show":  "mcp :add, mcp :list, mcp :disable",
+	"help.long.mcp.show":          "Muestra un servidor MCP, o todos agrupados por capa de conocimiento (main primero y luego en orden alfabético); --main y --knowledge <capa> filtran por capa. Muestra la ruta, definición canónica (secretos enmascarados), sistemas, repositorios, confianza, baja personal y variables de cada servidor; los archivos dañados, nombres no válidos, enlaces y carpetas se informan con nombre y motivo y nunca se siguen enlaces. Con nombre muestra también las traducciones para Claude Code y OpenCode; sin nombre no se muestran traducciones. Cada variable muestra una etiqueta de estado fija: [DEFINED - SET], [DEFINED - UNSET] o [UNDEFINED - UNSET]. Un resultado vacío sin nombre imprime un mensaje y sale con 0. --hide es el valor por defecto; --reveal muestra los valores reales solo en un terminal real y se rechaza con --json o si la salida estándar no es un terminal. Nunca escribe nada.",
+	"help.arg.mcp.show":           "Nombre opcional del servidor MCP a mostrar. Si se omite, se listan todos los servidores de todas las capas.",
+	"help.mod.mcp.show.main":      "Mostrar solo los servidores de la capa main.",
+	"help.mod.mcp.show.knowledge": "Mostrar solo los servidores de esta capa de conocimiento.",
+	"help.mod.mcp.show.hide":      "Mostrar solo el estado de las variables y ocultar los valores.",
+	"help.mod.mcp.show.reveal":    "Mostrar los valores de las variables; solo en un terminal real y nunca con --json.",
+	"help.examples.mcp.show":      "trama mcp :show\ntrama mcp :show db\ntrama mcp :show --knowledge backend\ntrama mcp :show --reveal db\ntrama --json mcp :show db",
+	"help.related.mcp.show":       "mcp :add, mcp :list, mcp :disable",
 
 	"help.long.mcp.remove":          "Borra un archivo canónico de servidor MCP tras confirmar. Sin --knowledge solo se borra si exactamente una capa lo tiene; también se puede borrar un archivo dañado, pero se rechazan enlaces y carpetas.",
 	"help.arg.mcp.remove":           "Nombre del servidor MCP a borrar.",
@@ -262,7 +268,7 @@ var helpEs = map[string]string{
 	"help.examples.mcp.remove":      "trama mcp :remove db\ntrama mcp :remove --knowledge backend db",
 	"help.related.mcp.remove":       "mcp :add, mcp :show, mcp :list",
 
-	"help.long.mcp.list":     "Lista los servidores MCP canónicos con capa, repositorios efectivos, comando o URL, referencias, confianza, baja personal y agentes que los reciben.",
+	"help.long.mcp.list":     "Lista los servidores MCP canónicos con capa, repositorios efectivos, comando o URL (enmascarado como en mcp :show), referencias, confianza, baja personal y agentes que los reciben.",
 	"help.examples.mcp.list": "trama mcp :list\ntrama --json mcp :list",
 	"help.related.mcp.list":  "mcp :disable, mcp :enable, project :doctor",
 
@@ -332,6 +338,8 @@ var helpEs = map[string]string{
 	"complete.value.no":         "conservar los archivos",
 	"complete.value.true":       "verdadero",
 	"complete.value.false":      "falso",
+	"complete.value.ssh":        "clonar por SSH",
+	"complete.value.https":      "clonar por HTTPS",
 	"complete.value.en":         "inglés",
 	"complete.value.es":         "español",
 	"complete.value.powershell": "PowerShell (5.1 y 7)",

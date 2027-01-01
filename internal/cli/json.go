@@ -140,13 +140,14 @@ type migrateFileData struct {
 }
 
 type migrateData struct {
-	Backup         string            `json:"backup,omitempty"`
-	Files          []migrateFileData `json:"files"`
-	Migrated       int               `json:"migrated"`
-	UpToDate       bool              `json:"up_to_date"`
-	Agents         int               `json:"agents"`
-	Entries        int               `json:"entries"`
-	NetworkPending bool              `json:"network_pending"`
+	Backup          string            `json:"backup,omitempty"`
+	Files           []migrateFileData `json:"files"`
+	Migrated        int               `json:"migrated"`
+	UpToDate        bool              `json:"up_to_date"`
+	Agents          int               `json:"agents"`
+	Entries         int               `json:"entries"`
+	NetworkPending  bool              `json:"network_pending"`
+	LoomUnpublished bool              `json:"loom_unpublished"`
 }
 
 type repoData struct {
@@ -271,9 +272,11 @@ type mcpAddData struct {
 type mcpShowVarData struct {
 	Name    string `json:"name"`
 	Defined bool   `json:"defined"`
+	Set     bool   `json:"set"`
 }
 
 type mcpShowEntryData struct {
+	Name       string           `json:"name"`
 	Layer      string           `json:"layer"`
 	Path       string           `json:"path"`
 	Valid      bool             `json:"valid"`
@@ -441,6 +444,11 @@ func nonNilSlice[T any](values []T) []T {
 
 // writeJSONEnvelope writes one envelope and returns the exit code.
 func writeJSONEnvelope(stdout io.Writer, ok bool, command string, data any, err error, lang string, warnings []jsonWarning) int {
+	if failure.Is(err, failure.CodeFormatNewer) {
+		formaterr.Drain()
+	} else {
+		warnings = append(warnings, formatNoticesJSON(lang)...)
+	}
 	env := jsonEnvelope{Schema: 1, OK: ok, Command: command, Data: data, Warnings: nonNilSlice(warnings)}
 	code := 0
 	if err != nil {
@@ -500,13 +508,13 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 			dirPath = filepath.Join(cwd, dirPath)
 		}
 		joined, err := ops.JoinProject(runner, ops.JoinProjectOptions{
-			URL: *action.Arg, Dir: dirPath, From: action.Mod("from"), Version: version.Version, URLPolicy: policy,
+			URL: *action.Arg, Dir: dirPath, From: action.Mod("from"), Transport: action.Mod("transport"), Version: version.Version, URLPolicy: policy,
 		})
 		if err != nil {
 			return fail(err)
 		}
 		data := projectJoinData{Root: joined.Root, Destination: joined.Root, Loom: joined.Loom}
-		var warnings []jsonWarning
+		warnings := opsWarnings(lang, joined.Warnings)
 		failed := false
 		for _, repo := range joined.Repos {
 			item := repoFetchData{Name: repo.Name, Path: repo.Path, Cloned: repo.Cloned}
@@ -525,6 +533,11 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 		return code
 	}
 
+	if inv.Subject == "mcp" && action.Name == "show" {
+		if err := mcpShowRevealError(action, stdout, true); err != nil {
+			return fail(err)
+		}
+	}
 	if err := pendingGuard(inv.Subject, action.Name); err != nil {
 		return fail(err)
 	}
@@ -555,7 +568,11 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 			}
 			data.Repos = nonNilSlice(data.Repos)
 			data.Agents = nonNilSlice(data.Agents)
-			return write(true, data, nil, pendingWarnings(lang, root))
+			warnings, err := pendingWarnings(lang, root)
+			if err != nil {
+				return fail(err)
+			}
+			return write(true, data, nil, warnings)
 		case "doctor":
 			report, err := ops.Doctor(runner, ops.DoctorOptions{Root: root, ConfigPath: configPath, URLPolicy: policy, Probe: doctorProbe, EnvValue: os.LookupEnv, GOOS: runtime.GOOS})
 			if err != nil {
@@ -580,6 +597,9 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 			if err := migrate.EnsureNoPending(root); err != nil {
 				return fail(err)
 			}
+			if err := preflightWritable(cliStatePath(root)); err != nil {
+				return fail(err)
+			}
 			result, err := ops.LinkProject(runner, ops.ProjectLinkOptions{Root: root, Missing: action.Mod("missing"), MCP: mcpOptions(lang, nil, false), URLPolicy: policy})
 			if err != nil {
 				return fail(err)
@@ -587,6 +607,9 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 			return write(true, linkData{Agents: result.Agents, Entries: result.Entries}, nil, materializeWarnings(lang, result.Warnings))
 		case "unlink":
 			if err := migrate.EnsureNoPending(root); err != nil {
+				return fail(err)
+			}
+			if err := preflightWritable(cliStatePath(root)); err != nil {
 				return fail(err)
 			}
 			result, err := ops.UnlinkProject(runner, root)
@@ -601,7 +624,7 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 			if err != nil {
 				return fail(err)
 			}
-			data := migrateData{Backup: result.Backup, Migrated: result.Migrated, UpToDate: result.UpToDate, Agents: result.Agents, Entries: result.Entries, NetworkPending: result.NetworkPending}
+			data := migrateData{Backup: result.Backup, Migrated: result.Migrated, UpToDate: result.UpToDate, Agents: result.Agents, Entries: result.Entries, NetworkPending: result.NetworkPending, LoomUnpublished: result.LoomUnpublished}
 			for _, file := range result.Files {
 				data.Files = append(data.Files, migrateFileData{Kind: file.Kind, Path: file.Path, From: file.From.String(), To: file.To.String()})
 			}
@@ -617,6 +640,9 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 			}
 			if hasDisable || hasEnable {
 				if err := migrate.EnsureNoPending(root); err != nil {
+					return fail(err)
+				}
+				if err := preflightWritable(cliStatePath(root)); err != nil {
 					return fail(err)
 				}
 				name := disable
@@ -656,13 +682,13 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 				dirPath = filepath.Join(cwd, dirPath)
 			}
 			joined, err := ops.JoinProject(runner, ops.JoinProjectOptions{
-				URL: *action.Arg, Dir: dirPath, From: action.Mod("from"), Version: version.Version, URLPolicy: policy,
+				URL: *action.Arg, Dir: dirPath, From: action.Mod("from"), Transport: action.Mod("transport"), Version: version.Version, URLPolicy: policy,
 			})
 			if err != nil {
 				return fail(err)
 			}
 			data := projectJoinData{Root: joined.Root, Destination: joined.Root, Loom: joined.Loom}
-			var warnings []jsonWarning
+			warnings := opsWarnings(lang, joined.Warnings)
 			for _, repo := range joined.Repos {
 				item := repoFetchData{Name: repo.Name, Path: repo.Path, Cloned: repo.Cloned}
 				if repo.Err != nil {
@@ -706,12 +732,12 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 			if err := migrate.EnsureNoPending(root); err != nil {
 				return fail(err)
 			}
-			results, err := ops.FetchRepos(runner, ops.RepoOptions{Root: root, URLPolicy: policy})
+			results, transportWarnings, err := ops.FetchRepos(runner, ops.RepoOptions{Root: root, Transport: action.Mod("transport"), URLPolicy: policy})
 			if err != nil {
 				return fail(err)
 			}
 			var data []repoFetchData
-			var warnings []jsonWarning
+			warnings := opsWarnings(lang, transportWarnings)
 			failed := false
 			for _, repo := range results {
 				item := repoFetchData{Name: repo.Name, Path: repo.Path, Cloned: repo.Cloned}
@@ -732,6 +758,9 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 			if err := migrate.EnsureNoPending(root); err != nil {
 				return fail(err)
 			}
+			if err := preflightWritable(cliManifestPath(root)); err != nil {
+				return fail(err)
+			}
 			result, err := ops.RemoveRepo(runner, ops.RepoOptions{Root: root, Name: *action.Arg, URLPolicy: policy})
 			if err != nil {
 				return fail(err)
@@ -740,6 +769,9 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 				opsWarnings(lang, result.Warnings))
 		case "relocate":
 			if err := migrate.EnsureNoPending(root); err != nil {
+				return fail(err)
+			}
+			if err := preflightWritable(cliManifestPath(root)); err != nil {
 				return fail(err)
 			}
 			name := action.Mod("name")
@@ -791,6 +823,9 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 			if err := migrate.EnsureNoPending(root); err != nil {
 				return fail(err)
 			}
+			if err := preflightWritable(cliStatePath(root)); err != nil {
+				return fail(err)
+			}
 			_, reposSet := action.Modifiers["repos"]
 			result, err := ops.AddAgent(runner, ops.AgentAddOptions{
 				Root: root, Name: *action.Arg, Mode: action.Mod("mode"), Repos: action.Mod("repos"), ReposSet: reposSet,
@@ -803,6 +838,9 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 				nil, materializeWarnings(lang, result.Warnings))
 		case "remove":
 			if err := migrate.EnsureNoPending(root); err != nil {
+				return fail(err)
+			}
+			if err := preflightWritable(cliStatePath(root)); err != nil {
 				return fail(err)
 			}
 			result, err := ops.RemoveAgent(runner, root, *action.Arg)
@@ -831,6 +869,13 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 			if err := migrate.EnsureNoPending(root); err != nil {
 				return fail(err)
 			}
+			if err := preflightWritable(
+				cliStatePath(root),
+				cliManifestPath(root),
+				cliKnowledgePath(root, action.Mod("knowledge")),
+			); err != nil {
+				return fail(err)
+			}
 			result, err := ops.AddSkill(runner, ops.SkillAddOptions{
 				Root: root, Origin: *action.Arg, From: action.Mod("from"), Path: action.Mod("path"),
 				Ref: action.Mod("ref"), Knowledge: action.Mod("knowledge"), URLPolicy: policy,
@@ -841,6 +886,9 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 			return write(true, linkData{Agents: result.Agents, Entries: result.Entries}, nil, materializeWarnings(lang, result.Warnings))
 		case "update":
 			if err := migrate.EnsureNoPending(root); err != nil {
+				return fail(err)
+			}
+			if err := preflightWritable(cliStatePath(root), cliManifestPath(root)); err != nil {
 				return fail(err)
 			}
 			result, err := ops.UpdateSkill(runner, ops.SkillUpdateOptions{
@@ -858,6 +906,9 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 			if err := migrate.EnsureNoPending(root); err != nil {
 				return fail(err)
 			}
+			if err := preflightWritable(cliStatePath(root), cliManifestPath(root)); err != nil {
+				return fail(err)
+			}
 			result, err := ops.RemoveSkill(runner, root, *action.Arg, policy)
 			if err != nil {
 				return fail(err)
@@ -865,6 +916,9 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 			return write(true, map[string]string{"skill": result.ID}, nil, materializeWarnings(lang, result.Warnings))
 		case "enable", "disable":
 			if err := migrate.EnsureNoPending(root); err != nil {
+				return fail(err)
+			}
+			if err := preflightWritable(cliKnowledgePath(root, action.Mod("knowledge")), cliStatePath(root)); err != nil {
 				return fail(err)
 			}
 			enable := action.Name == "enable"
@@ -878,6 +932,11 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 		case "segregate":
 			if err := migrate.EnsureNoPending(root); err != nil {
 				return fail(err)
+			}
+			if action.Mod("dry-run") != "true" {
+				if err := preflightWritable(cliKnowledgePath(root, "main"), cliStatePath(root)); err != nil {
+					return fail(err)
+				}
 			}
 			result, err := ops.SegregateSkills(runner, root, action.Mod("dry-run") == "true", policy)
 			if err != nil {
@@ -906,9 +965,16 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 			if err != nil {
 				return fail(err)
 			}
+			warnings, err := pendingWarnings(lang, root)
+			if err != nil {
+				return fail(err)
+			}
 			return write(true, loomPushData{Changes: nonNilSlice(result.Changes), Subject: result.Subject, Branch: result.Branch, Remote: result.Remote,
-				Committed: result.Committed, Pushed: result.Pushed, UpToDate: result.UpToDate}, nil, pendingWarnings(lang, root))
+				Committed: result.Committed, Pushed: result.Pushed, UpToDate: result.UpToDate}, nil, warnings)
 		case "pull":
+			if err := preflightWritable(cliStatePath(root)); err != nil {
+				return fail(err)
+			}
 			result, err := ops.PullLoom(runner, ops.LoomPullOptions{Root: root, MCP: mcpOptions(lang, nil, false), URLPolicy: policy})
 			if err != nil {
 				return fail(err)
@@ -919,6 +985,11 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 		case "relocate":
 			if err := migrate.EnsureNoPending(root); err != nil {
 				return fail(err)
+			}
+			if action.Mod("dry-run") != "true" {
+				if err := preflightWritable(cliStatePath(root)); err != nil {
+					return fail(err)
+				}
 			}
 			result, err := ops.RelocateLoom(runner, ops.LoomRelocateOptions{
 				Root: root, URL: *action.Arg, From: action.Mod("from"),
@@ -958,6 +1029,9 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 					map[string]string{"flag": "--to"}))
 			}
 			if err := migrate.EnsureNoPending(root); err != nil {
+				return fail(err)
+			}
+			if err := preflightWritable(cliManifestPath(root), cliStatePath(root)); err != nil {
 				return fail(err)
 			}
 			result, err := ops.AssignKnowledge(runner, root, *action.Arg, to, policy)
@@ -1024,6 +1098,9 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 			if err := migrate.EnsureNoPending(root); err != nil {
 				return fail(err)
 			}
+			if err := preflightWritable(cliLedgerPath(root)); err != nil {
+				return fail(err)
+			}
 			settledPath, count, err := ops.SettleImport(root, path, all)
 			if err != nil {
 				return fail(err)
@@ -1032,6 +1109,20 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 		case "import":
 			if err := migrate.EnsureNoPending(root); err != nil {
 				return fail(err)
+			}
+			if action.Mod("dry-run") != "true" {
+				into := action.Mod("into")
+				if into == "" {
+					into = "main"
+				}
+				if err := preflightWritable(
+					cliStatePath(root),
+					cliManifestPath(root),
+					cliKnowledgePath(root, into),
+					cliLedgerPath(root),
+				); err != nil {
+					return fail(err)
+				}
 			}
 			result, err := ops.ApplyImport(runner, ops.ImportOptions{
 				Root: root, Source: *action.Arg, From: action.Mod("from"), As: action.Mod("as"),
@@ -1106,7 +1197,8 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 				name = *action.Arg
 			}
 			result, err := ops.ShowMCP(ops.MCPShowOptions{
-				Root: root, Name: name, MCP: mcpOptions(lang, nil, false), URLPolicy: policy,
+				Root: root, Name: name, Layer: mcpShowLayer(action),
+				MCP: mcpOptions(lang, nil, false), URLPolicy: policy,
 			})
 			if err != nil {
 				return fail(err)
@@ -1114,18 +1206,24 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 			data := mcpShowData{Name: result.Name, Servers: []mcpShowEntryData{}}
 			for _, entry := range result.Entries {
 				item := mcpShowEntryData{
-					Layer: entry.Layer, Path: entry.Path, Valid: entry.Valid, Reason: entry.Reason,
+					Name: entry.Name, Layer: entry.Layer, Path: entry.Path, Valid: entry.Valid, Reason: entry.Reason,
 					Systems: nonNilSlice(entry.Systems), Repos: nonNilSlice(entry.Repos),
 					Trusted: entry.Trusted, Disabled: entry.Disabled,
 					Variables: []mcpShowVarData{},
 				}
 				if entry.Valid {
 					item.Definition = json.RawMessage(entry.DefinitionBytes)
-					item.Claude = json.RawMessage(entry.Claude)
-					item.OpenCode = json.RawMessage(entry.OpenCode)
+					if len(entry.Claude) > 0 {
+						item.Claude = json.RawMessage(entry.Claude)
+					}
+					if len(entry.OpenCode) > 0 {
+						item.OpenCode = json.RawMessage(entry.OpenCode)
+					}
 				}
 				for _, variable := range entry.Variables {
-					item.Variables = append(item.Variables, mcpShowVarData{Name: variable.Name, Defined: variable.Defined})
+					item.Variables = append(item.Variables, mcpShowVarData{
+						Name: variable.Name, Defined: variable.Defined, Set: variable.Set,
+					})
 				}
 				data.Servers = append(data.Servers, item)
 			}
@@ -1163,6 +1261,9 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 			return write(true, nonNilSlice(data), nil, materializeWarnings(lang, warnings))
 		case "disable", "enable":
 			if err := migrate.EnsureNoPending(root); err != nil {
+				return fail(err)
+			}
+			if err := preflightWritable(cliStatePath(root)); err != nil {
 				return fail(err)
 			}
 			enable := action.Name == "enable"
@@ -1285,17 +1386,17 @@ func pendingFormatNewer(root string) error {
 		return err
 	}
 	for _, file := range files {
-		if file.Status == migrate.Newer {
+		if file.Status == migrate.Newer || file.Status == migrate.Unknown {
 			return formaterr.Newer(file.Path, file.Found, file.Supported)
 		}
 	}
 	return nil
 }
 
-func pendingWarnings(lang, root string) []jsonWarning {
+func pendingWarnings(lang, root string) ([]jsonWarning, error) {
 	files, err := migrate.Default().PendingProject(root)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var out []jsonWarning
 	for _, file := range files {
@@ -1306,7 +1407,7 @@ func pendingWarnings(lang, root string) []jsonWarning {
 				})})
 		}
 	}
-	return out
+	return out, nil
 }
 
 // warningMessage translates a warning code, mirroring the text output.
@@ -1385,6 +1486,10 @@ func warningMessage(lang string, warning materialize.Warning) string {
 		return i18n.T(lang, "warn.mcp.option_unsupported", params)
 	case ops.WMCPArgsRef:
 		return i18n.T(lang, "warn.mcp.args_ref", params)
+	case ops.WMCPPlaceholder:
+		return i18n.T(lang, "warn.mcp.placeholder", params)
+	case ops.WMCPSecret:
+		return i18n.T(lang, "warn.mcp.secret", params)
 	case ops.WMCPExeMissing:
 		return i18n.T(lang, "warn.mcp.exe_missing", params)
 	case ops.WarningConfigWrite:
@@ -1405,6 +1510,10 @@ func warningMessage(lang string, warning materialize.Warning) string {
 		return i18n.T(lang, "warn.push_failed", params)
 	case "W_PUBLIC_REPO_PRIVATE_LOOM":
 		return i18n.T(lang, "warn.public_repo_private_loom", nil)
+	case ops.WarningTransportUnchanged:
+		return i18n.T(lang, "warn.transport.unchanged", params)
+	case WarningFormatFamilyUnknown:
+		return i18n.T(lang, "warn.format.family_unknown", params)
 	}
 	return warning.Code
 }

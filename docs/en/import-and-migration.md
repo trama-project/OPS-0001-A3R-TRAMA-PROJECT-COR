@@ -96,7 +96,10 @@ unknown top-level field, a wrong type in a known field, an override key not
 allowed, or an `oauth` with an unknown field or wrong type) with
 `E_FORMAT_INVALID` naming its relative path, because
 it cannot check it for secrets; a newer MCP format still stops with
-`E_FORMAT_NEWER`. `project :migrate` (also `--dry-run`) warns
+`E_FORMAT_NEWER`, a readable unknown-family MCP warns
+`W_FORMAT_FAMILY_UNKNOWN` and is used, and an unreadable one stops with
+`E_FORMAT_NEWER` without counting as damaged. `project :migrate` (also
+`--dry-run`) warns
 `W_MCP_ARGS_REF` (`name`, `path`) for each pending MCP whose `args` contains a
 `${` that does not open a `${NAME}` reference; it never shows the argument and
 does not block migration, but the migrated definition may be invalid until its
@@ -157,9 +160,16 @@ config is ignored (as is a newer config), and a write failure warns
 `W_CONFIG_WRITE_FAILED` without undoing the project migration. `--dry-run` writes
 nothing.
 
-If a file uses the same family with a newer version (`cherenkov-2`) or an unknown
-family (for example `casimir-1`), the command stops with `E_FORMAT_NEWER`
-(`error.format.newer` or `error.format.family_unknown`) and changes nothing.
+If a file uses the same family with a newer version (`cherenkov-2`), the command
+stops with `E_FORMAT_NEWER` (`error.format.newer`) and changes nothing in every
+command. A readable file of an unknown family (for example `casimir-1`) warns
+`W_FORMAT_FAMILY_UNKNOWN` once per command and family and is read: read-only
+commands and `project :link` when it does not write that file continue, while
+any command that would write or delete it, `project :migrate` (also `--dry-run`)
+and `loom :push` stop with `E_FORMAT_NEWER` (`error.format.family_unknown`)
+before any effect. A file that cannot be decoded or validated also stops with
+`E_FORMAT_NEWER`. `project :status` and `:doctor` warn and exit 0, and the
+unknown-family global configuration keeps being ignored with its own warning.
 Trama 1.7.0 does not understand Cherenkov and answers "invalid format"
 (`E_FORMAT_INVALID`); update the whole team to 2.0 before pulling a migrated
 loom.

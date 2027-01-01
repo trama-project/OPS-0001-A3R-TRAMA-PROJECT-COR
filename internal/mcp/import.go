@@ -609,11 +609,11 @@ func (c *importCtx) convertArgsPreserving(args []string, preserved map[int]bool)
 		if strings.HasPrefix(arg, "--") {
 			body := arg[2:]
 			if name, value, hasEq := strings.Cut(body, "="); hasEq {
-				if isSensitiveName(name) && !isNonSecretValue(value) {
+				if isSensitiveFlagName(name) && !isNonSecretValue(value) {
 					out[i] = "--" + name + "=" + c.sanitizeSensitiveValue(name, value)
 					arg = out[i]
 				}
-			} else if isSensitiveName(body) && i+1 < len(out) && !strings.HasPrefix(out[i+1], "-") && !isNonSecretValue(out[i+1]) {
+			} else if isSensitiveFlagName(body) && i+1 < len(out) && !strings.HasPrefix(out[i+1], "-") && !isNonSecretValue(out[i+1]) {
 				out[i+1] = c.sanitizeSensitiveValue(body, out[i+1])
 			}
 		} else if name, value, hasEq := strings.Cut(arg, "="); hasEq {

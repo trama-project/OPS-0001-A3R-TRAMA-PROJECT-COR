@@ -430,17 +430,17 @@ func TestEndToEndM4(t *testing.T) {
 		t.Errorf("B project :migrate = %q/%q/%d, want up to date", stdout, stderr, code)
 	}
 
-	// B publishes another change; A refuses to migrate while behind.
+	// B publishes another change; A has nothing pending, so project :migrate
+	// reports up to date without inspecting the loom.
 	t.Chdir(rootB)
 	writeRepoFile(t, filepath.Join(rootB, "loom"), "documents/note.md", "note\n")
 	if stdout, stderr, code := run("loom", ":push"); code != 0 || stderr != "" {
 		t.Fatalf("B loom :push = %q/%q/%d", stdout, stderr, code)
 	}
 	t.Chdir(rootA)
-	_, stderr, code = run("project", ":migrate")
-	wantErr := errLine(i18n.T("en", "error.loom.behind", nil))
-	if stderr != wantErr || code != 1 {
-		t.Errorf("A behind migrate = %q/%d, want %q/1", stderr, code, wantErr)
+	stdout, stderr, code = run("project", ":migrate")
+	if stdout != wantUpToDate || stderr != "" || code != 0 {
+		t.Errorf("A up-to-date migrate = %q/%q/%d, want %q//0", stdout, stderr, code, wantUpToDate)
 	}
 }
 

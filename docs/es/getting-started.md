@@ -56,7 +56,7 @@ el instalador:
 Lo no indicado no restringe. Con `TRAMA_FAMILY` o `TRAMA_FORMATS` el instalador
 elige la release más nueva de su tabla integrada que cumple todos los pines,
 dice la versión elegida y los formatos que escribe, y descarga esa release; un
-`N` sin familia admite cualquiera (`loom=2` da 1.7.0 y `loom=1` da 2.0.0). Con
+`N` sin familia admite cualquiera (`loom=2` da 1.7.0 y `loom=1` da 2.1.0). Con
 `TRAMA_VERSION` además, esa versión debe estar en la tabla y cumplir los pines;
 el error muestra lo que escribe esa versión. Si ninguna cumple, el instalador se
 detiene, repite lo pedido y dice que nada se instaló ni cambió. Todo se resuelve

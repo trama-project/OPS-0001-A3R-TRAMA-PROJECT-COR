@@ -59,18 +59,71 @@ func ReadFormatted(path string, supported formatid.ID, v any) error {
 }
 
 // DecodeFormatted validates the bytes of a format file already read, such as
-// one obtained from a remote object with git show. name is used in errors.
+// one obtained from a remote object with git show. name is used in errors. A
+// file of an unknown family is decoded with the same strict rules: if it fits,
+// it is used and noted; if not, it is E_FORMAT_NEWER.
 func DecodeFormatted(data []byte, name string, supported formatid.ID, v any) error {
 	var header struct {
 		Format formatid.ID `json:"format"`
 	}
 	if err := json.Unmarshal(data, &header); err != nil || header.Format.IsZero() {
-		return formaterr.Invalid(name)
+		// A valid unknown-family header followed by trailing data still names
+		// its family; the strict decode below turns it into E_FORMAT_NEWER.
+		var peek struct {
+			Format formatid.ID `json:"format"`
+		}
+		dec := json.NewDecoder(bytes.NewReader(data))
+		if err := dec.Decode(&peek); err != nil || peek.Format.IsZero() ||
+			formatid.KnownFamily(peek.Format.Family) {
+			return formaterr.Invalid(name)
+		}
+		header.Format = peek.Format
+	}
+	if !formatid.KnownFamily(header.Format.Family) {
+		if err := decodeStrict(data, name, v); err != nil {
+			return formaterr.Newer(name, header.Format, supported)
+		}
+		formaterr.Note(name, header.Format, supported)
+		return nil
 	}
 	if err := formaterr.Check(name, header.Format, supported); err != nil {
 		return err
 	}
 	return decodeStrict(data, name, v)
+}
+
+// displayedSupported only fills the {supported} parameter when an unknown
+// family is refused. EnsureWritable never compares versions: reads and the
+// pending scan already stop a newer version of a known family.
+var displayedSupported = formatid.ID{Family: "cherenkov", Version: 1}
+
+// EnsureWritable refuses to write or delete a file that exists and carries a
+// format of an unknown family. Missing files are allowed. Only the header is
+// inspected; newer versions of a known family are stopped by the reads and the
+// pending scan, so each file type can keep moving to its own newer version.
+func EnsureWritable(paths ...string) error {
+	for _, path := range paths {
+		if path == "" {
+			continue
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return storeRead(path)
+		}
+		var header struct {
+			Format formatid.ID `json:"format"`
+		}
+		if err := json.Unmarshal(data, &header); err != nil || header.Format.IsZero() {
+			continue
+		}
+		if !formatid.KnownFamily(header.Format.Family) {
+			return formaterr.Newer(path, header.Format, displayedSupported)
+		}
+	}
+	return nil
 }
 
 func decodeStrict(data []byte, path string, v any) error {
@@ -88,8 +141,12 @@ func decodeStrict(data []byte, path string, v any) error {
 	return nil
 }
 
-// WriteJSON writes v as two-space JSON with a final newline, atomically.
+// WriteJSON writes v as two-space JSON with a final newline, atomically. It
+// refuses to replace a file of an unknown format family as a last line.
 func WriteJSON(path string, v any) error {
+	if err := EnsureWritable(path); err != nil {
+		return err
+	}
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return storeWrite(path)

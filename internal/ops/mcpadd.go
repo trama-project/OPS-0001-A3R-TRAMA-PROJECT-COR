@@ -15,12 +15,16 @@ import (
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/materialize"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/mcp"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/migrate"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/store"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/urlnorm"
 )
 
 // WMCPVarClaudeEmpty warns that Claude Code reads a variable as empty in a
 // remote server URL or headers.
 const WMCPVarClaudeEmpty = "W_MCP_VAR_CLAUDE_EMPTY"
+
+// WMCPPlaceholder warns that a placeholder marker was converted to a variable.
+const WMCPPlaceholder = "W_MCP_PLACEHOLDER"
 
 var claudeEmptyVars = map[string]bool{
 	"ANTHROPIC_API_KEY":        true,
@@ -103,7 +107,10 @@ type MCPAddResult struct {
 	NextCommand   string
 	Warnings      []materialize.Warning
 	GOOS          string
-	HasAgents     bool
+	// Shell is the chosen definition command shell: bash, zsh, fish or
+	// powershell.
+	Shell     string
+	HasAgents bool
 }
 
 func mcpAddError(code, key string, params map[string]string) *failure.Error {
@@ -204,16 +211,48 @@ func bashSetCommand(name string) string {
 		name + "=\"$v\" && unset v"
 }
 
+func zshSetCommand(name string) string {
+	return "read -rs 'v?" + name + ": ' && echo && printf 'export " + name + "=%q\\n' \"$v\" >> \"${ZDOTDIR:-$HOME}/.zshrc\" && export " +
+		name + "=\"$v\" && unset v"
+}
+
+func fishSetCommand(name string) string {
+	return "read -s -P '" + name + ": ' v && set -Ux " + name + " \"$v\" && set -e v"
+}
+
 func powershellSetCommand(name string) string {
-	return "$v = Read-Host '" + name + "'; [Environment]::SetEnvironmentVariable('" + name + "', $v, 'User'); $env:" +
+	return "$v = (New-Object System.Net.NetworkCredential('', (Read-Host '" + name + "' -AsSecureString))).Password; [Environment]::SetEnvironmentVariable('" + name + "', $v, 'User'); $env:" +
 		name + " = $v; Remove-Variable v"
 }
 
-func mcpVarSetCommand(goos, name string) string {
+func mcpShellChoice(goos, shell string) string {
 	if goos == "windows" {
-		return powershellSetCommand(name)
+		return "powershell"
 	}
-	return bashSetCommand(name)
+	if shell == "" {
+		return "bash"
+	}
+	switch filepath.Base(shell) {
+	case "zsh":
+		return "zsh"
+	case "fish":
+		return "fish"
+	default:
+		return "bash"
+	}
+}
+
+func mcpVarSetCommand(goos, shell, name string) string {
+	switch mcpShellChoice(goos, shell) {
+	case "zsh":
+		return zshSetCommand(name)
+	case "fish":
+		return fishSetCommand(name)
+	case "powershell":
+		return powershellSetCommand(name)
+	default:
+		return bashSetCommand(name)
+	}
 }
 
 func presentFunc(opts MCPOptions) func(string) bool {
@@ -269,10 +308,26 @@ func claudeEmptyWarnings(servers []ParsedServerPair, goos string) []materialize.
 	return warnings
 }
 
+func placeholderWarnings(servers []ParsedServerPair) []materialize.Warning {
+	var warnings []materialize.Warning
+	for _, item := range servers {
+		vars := append([]string(nil), item.Placeholders...)
+		sort.Strings(vars)
+		for _, variable := range vars {
+			warnings = append(warnings, materialize.Warning{
+				Code:   WMCPPlaceholder,
+				Params: map[string]string{"name": item.Def.Name, "var": variable},
+			})
+		}
+	}
+	return warnings
+}
+
 // ParsedServerPair carries the final definition of a parsed server for
 // warning computation.
 type ParsedServerPair struct {
-	Def mcp.Definition
+	Def          mcp.Definition
+	Placeholders []string
 }
 
 func scanRemoteRefs(value string) ([]string, error) {
@@ -378,6 +433,7 @@ func AddMCP(opts MCPAddOptions) (MCPAddResult, error) {
 	if result.GOOS == "" {
 		result.GOOS = runtime.GOOS
 	}
+	result.Shell = mcpShellChoice(result.GOOS, opts.MCP.Shell)
 	if len(st.Agents) > 0 {
 		result.HasAgents = true
 	}
@@ -451,7 +507,7 @@ func AddMCP(opts MCPAddOptions) (MCPAddResult, error) {
 			Def:              server.Def,
 		}
 		result.Servers = append(result.Servers, entry)
-		serverPairs = append(serverPairs, ParsedServerPair{Def: server.Def})
+		serverPairs = append(serverPairs, ParsedServerPair{Def: server.Def, Placeholders: server.PlaceholderVars})
 		if !opts.DryRun {
 			toWrite = append(toWrite, struct {
 				path string
@@ -522,13 +578,14 @@ func AddMCP(opts MCPAddOptions) (MCPAddResult, error) {
 			Choices:    item.choices,
 		}
 		if !entry.Defined {
-			entry.SetCommand = mcpVarSetCommand(result.GOOS, name)
+			entry.SetCommand = mcpVarSetCommand(result.GOOS, opts.MCP.Shell, name)
 		}
 		result.Variables = append(result.Variables, entry)
 	}
 
 	warnings := claudeEmptyWarnings(serverPairs, result.GOOS)
 	result.Warnings = warnings
+	result.Warnings = append(result.Warnings, placeholderWarnings(serverPairs)...)
 
 	if opts.DryRun {
 		return result, nil
@@ -574,167 +631,6 @@ func AddMCP(opts MCPAddOptions) (MCPAddResult, error) {
 					map[string]string{"file": safeMCPParam(item.path)}))
 			}
 		}
-	}
-	return result, nil
-}
-
-// MCPShowOptions are the inputs of mcp :show.
-type MCPShowOptions struct {
-	Root      string
-	Name      string
-	MCP       MCPOptions
-	URLPolicy urlnorm.Policy
-}
-
-// MCPShowVariable reports whether a referenced variable is defined.
-type MCPShowVariable struct {
-	Name    string
-	Defined bool
-}
-
-// MCPShowEntry is one layer that holds the requested server.
-type MCPShowEntry struct {
-	Layer           string
-	Path            string
-	Valid           bool
-	Reason          string
-	Definition      mcp.Definition
-	DefinitionBytes []byte
-	Systems         []string
-	Repos           []string
-	Trusted         bool
-	Disabled        bool
-	Variables       []MCPShowVariable
-	Claude          []byte
-	OpenCode        []byte
-}
-
-// MCPShowResult is the result of mcp :show.
-type MCPShowResult struct {
-	Name    string
-	Entries []MCPShowEntry
-}
-
-// ShowMCP describes a server in every layer that holds it, masking secrets.
-func ShowMCP(opts MCPShowOptions) (MCPShowResult, error) {
-	root, err := absoluteRoot(opts.Root)
-	if err != nil {
-		return MCPShowResult{}, err
-	}
-	if err := migrate.EnsureNoPending(root); err != nil {
-		return MCPShowResult{}, err
-	}
-	if !formatSafeMCPServerName(opts.Name) {
-		return MCPShowResult{}, mcpUnknown(safeMCPParam(opts.Name))
-	}
-	loom := filepath.Join(root, "loom")
-	manifest, err := readLoom(loom, opts.URLPolicy)
-	if err != nil {
-		return MCPShowResult{}, err
-	}
-	st, err := loadState(root)
-	if err != nil {
-		return MCPShowResult{}, err
-	}
-	layers, err := knowledgeListDir(loom)
-	if err != nil {
-		return MCPShowResult{}, err
-	}
-	disabledSet := map[string]bool{}
-	for _, name := range st.MCPDisabled {
-		disabledSet[name] = true
-	}
-	present := presentFunc(opts.MCP)
-	goos := opts.MCP.GOOS
-	if goos == "" {
-		goos = runtime.GOOS
-	}
-
-	result := MCPShowResult{Name: opts.Name}
-	for _, layer := range layers {
-		dir := mcpDir(loom, layer)
-		dirInfo, err := os.Lstat(dir)
-		if err != nil || linkfs.IsLink(dirInfo) || !dirInfo.IsDir() {
-			continue
-		}
-		target := filepath.Join(dir, opts.Name+".json")
-		info, err := os.Lstat(target)
-		if err != nil {
-			continue
-		}
-		rel := "loom/" + loompath.RelFile(layer, "mcp", opts.Name+".json")
-		entry := MCPShowEntry{
-			Layer:     layer,
-			Path:      rel,
-			Systems:   []string{},
-			Repos:     []string{},
-			Variables: []MCPShowVariable{},
-		}
-		if linkfs.IsLink(info) || !info.Mode().IsRegular() {
-			entry.Reason = "not a regular file"
-			result.Entries = append(result.Entries, entry)
-			continue
-		}
-		data, err := os.ReadFile(target)
-		if err != nil {
-			entry.Reason = "unreadable file"
-			result.Entries = append(result.Entries, entry)
-			continue
-		}
-		def, err := mcp.Parse(data)
-		if err != nil {
-			entry.Reason = mcp.MaskReason(err.Error())
-			result.Entries = append(result.Entries, entry)
-			continue
-		}
-		def.Name = opts.Name
-		entry.Valid = true
-		masked := mcp.MaskDefinition(def)
-		masked.Name = opts.Name
-		maskedBytes, err := mcp.Marshal(masked)
-		if err != nil {
-			entry.Valid = false
-			entry.Reason = "invalid definition"
-			result.Entries = append(result.Entries, entry)
-			continue
-		}
-		entry.Definition = masked
-		entry.DefinitionBytes = maskedBytes
-		if len(def.OS) > 0 {
-			entry.Systems = append(entry.Systems, def.OS...)
-		}
-		for _, repo := range manifest.Repos {
-			if layer == loompath.Main || repo.KnowledgeName() == layer {
-				entry.Repos = append(entry.Repos, repo.Name)
-			}
-		}
-		sort.Strings(entry.Repos)
-		entry.Trusted = def.Type != mcp.TypeLocal || st.MCPTrust[def.Name] == mcp.TrustHash(def)
-		entry.Disabled = disabledSet[def.Name]
-		for _, name := range def.References() {
-			entry.Variables = append(entry.Variables, MCPShowVariable{Name: name, Defined: present(name)})
-		}
-		renderDef := mcp.ResolveLoom(masked, filepath.Join(root, "loom"))
-		claude, err := mcp.RenderClaude([]mcp.Definition{renderDef}, mcp.Options{GOOS: goos, LookPath: opts.MCP.LookPath})
-		if err != nil {
-			entry.Valid = false
-			entry.Reason = "translation failed"
-			entry.Claude, entry.OpenCode = nil, nil
-		} else {
-			entry.Claude = claude
-			open, err := mcp.RenderOpenCode([]mcp.Definition{renderDef}, mcp.Options{OpenCodeMajor: opts.MCP.OpenCodeMajor})
-			if err != nil {
-				entry.Valid = false
-				entry.Reason = "translation failed"
-				entry.Claude, entry.OpenCode = nil, nil
-			} else {
-				entry.OpenCode = open
-			}
-		}
-		result.Entries = append(result.Entries, entry)
-	}
-	if len(result.Entries) == 0 {
-		return MCPShowResult{}, mcpUnknown(safeMCPParam(opts.Name))
 	}
 	return result, nil
 }
@@ -838,6 +734,9 @@ func RemoveMCP(opts MCPRemoveOptions) (MCPRemoveResult, error) {
 	if linkfs.IsLink(info) || !info.Mode().IsRegular() {
 		return MCPRemoveResult{}, failure.New(failure.CodeMCPNotRegular, "error.mcp.remove_not_regular",
 			map[string]string{"path": safeMCPParam(rel)})
+	}
+	if err := store.EnsureWritable(target); err != nil {
+		return MCPRemoveResult{}, err
 	}
 	result := MCPRemoveResult{Name: opts.Name, Layer: layer, Path: rel}
 	if opts.Confirm == nil {

@@ -300,14 +300,15 @@ type MigrateFile struct {
 
 // MigrateResult reports the plan, the backup and the re-materialization.
 type MigrateResult struct {
-	Backup       string
-	Files        []MigrateFile
-	Migrated     int
-	UpToDate     bool
-	Agents       int
-	Entries      int
-	Warnings     []materialize.Warning
-	PushWarnings []Warning
+	Backup          string
+	Files           []MigrateFile
+	Migrated        int
+	UpToDate        bool
+	Agents          int
+	Entries         int
+	Warnings        []materialize.Warning
+	PushWarnings    []Warning
+	LoomUnpublished bool
 	// NetworkPending reports that --dry-run skipped the remote check, which
 	// will run when the migration is applied.
 	NetworkPending bool
@@ -334,7 +335,7 @@ func MigrateProject(r gitx.Runner, opts MigrateOptions) (MigrateResult, error) {
 	var pending []migrate.FileStatus
 	for _, file := range files {
 		if file.Kind == migrate.KindConfig {
-			if file.Status == migrate.Newer {
+			if file.Status == migrate.Newer || file.Status == migrate.Unknown {
 				continue // an unknown-family config is ignored
 			}
 			if file.Status == migrate.NeedsMigration {
@@ -343,14 +344,38 @@ func MigrateProject(r gitx.Runner, opts MigrateOptions) (MigrateResult, error) {
 				}
 			}
 		}
-		if file.Status == migrate.Newer {
+		if file.Status == migrate.Newer || file.Status == migrate.Unknown {
 			return MigrateResult{}, formaterr.Newer(file.Path, file.Found, file.Supported)
 		}
 		if file.Status == migrate.NeedsMigration {
 			pending = append(pending, file)
 		}
 	}
+	loomPending := false
+	for _, file := range pending {
+		if isUnderDir(file.Path, loom) {
+			loomPending = true
+			break
+		}
+	}
+	pointerFormat := migrate.Default().Supported(migrate.KindPointer)
+
 	if len(pending) == 0 {
+		result := MigrateResult{UpToDate: true, LoomUnpublished: loomUnpublished(r, loom)}
+		if !opts.DryRun {
+			retryUnpushedMigrations(r, root, opts, pointerFormat, nil, &result)
+		}
+		return result, nil
+	}
+
+	if loomPending {
+		dirty, err := loomDirty(r, loom)
+		if err != nil {
+			return MigrateResult{}, err
+		}
+		if dirty {
+			return MigrateResult{}, failure.New(failure.CodeLoomDirty, "error.loom.dirty", nil)
+		}
 		if !opts.DryRun {
 			if _, err := r.Run(context.Background(), loom, gitx.Opts{Network: true, Interactive: opts.Interactive},
 				"fetch", "origin"); err != nil {
@@ -366,32 +391,6 @@ func MigrateProject(r gitx.Runner, opts MigrateOptions) (MigrateResult, error) {
 				} else if behind > 0 {
 					return MigrateResult{}, loomBehindError()
 				}
-			}
-		}
-		return MigrateResult{UpToDate: true}, nil
-	}
-
-	dirty, err := loomDirty(r, loom)
-	if err != nil {
-		return MigrateResult{}, err
-	}
-	if dirty {
-		return MigrateResult{}, failure.New(failure.CodeLoomDirty, "error.loom.dirty", nil)
-	}
-	if !opts.DryRun {
-		if _, err := r.Run(context.Background(), loom, gitx.Opts{Network: true, Interactive: opts.Interactive},
-			"fetch", "origin"); err != nil {
-			return MigrateResult{}, err
-		}
-		branch, err := currentBranch(r, loom)
-		if err != nil {
-			return MigrateResult{}, err
-		}
-		if ref := remoteRef(r, loom, branch); ref != "" {
-			if _, behind, err := aheadBehind(r, loom, ref); err != nil {
-				return MigrateResult{}, err
-			} else if behind > 0 {
-				return MigrateResult{}, loomBehindError()
 			}
 		}
 	}
@@ -434,15 +433,20 @@ func MigrateProject(r gitx.Runner, opts MigrateOptions) (MigrateResult, error) {
 	}
 	if len(changes) == 0 {
 		result.UpToDate = true
+		result.LoomUnpublished = loomUnpublished(r, loom)
+		if opts.DryRun {
+			result.NetworkPending = loomPending
+		} else {
+			retryUnpushedMigrations(r, root, opts, pointerFormat, nil, &result)
+		}
 		return result, nil
 	}
 	result.Migrated = len(changes)
 	if opts.DryRun {
-		result.NetworkPending = true
+		result.NetworkPending = loomPending
 		return result, nil
 	}
 
-	pointerFormat := migrate.Default().Supported(migrate.KindPointer)
 	for _, file := range pending {
 		if file.Kind != migrate.KindPointer {
 			continue
@@ -569,11 +573,40 @@ func MigrateProject(r gitx.Runner, opts MigrateOptions) (MigrateResult, error) {
 			})
 		}
 	}
-	// A previous run that failed on a later commit may have left a confirmed
-	// pointer commit unpushed in an earlier repository. Publishing it here is
-	// what makes the loom :push + project :migrate remedy finish the job.
+	retryUnpushedMigrations(r, root, opts, pointerFormat, pushedRepos, &result)
+
+	linked, err := LinkProject(r, ProjectLinkOptions{
+		Root:                 root,
+		Missing:              MissingAbort,
+		URLPolicy:            opts.URLPolicy,
+		SkipMissing:          true,
+		TolerateMissingRepos: true,
+	})
+	if err != nil {
+		return result, err
+	}
+	result.Agents = linked.Agents
+	result.Entries = linked.Entries
+	result.Warnings = append(result.Warnings, linked.Warnings...)
+	for _, change := range configChanges {
+		if err := config.SaveRaw(filepath.Dir(change.file.Path), change.data); err != nil {
+			result.Warnings = append(result.Warnings, materialize.Warning{
+				Code:   WarningConfigWrite,
+				Params: map[string]string{"file": change.file.Path},
+			})
+		}
+	}
+	return result, nil
+}
+
+// retryUnpushedMigrations looks at repositories without a pointer commit in
+// this run and publishes any migration commit that is still unpushed. A
+// previous run that failed on a later commit, or a failed push, leaves such a
+// commit behind; retrying it makes loom :push + project :migrate, or repeating
+// project :migrate once up to date, finish the job.
+func retryUnpushedMigrations(r gitx.Runner, root string, opts MigrateOptions, pointerFormat formatid.ID, skip map[string]bool, result *MigrateResult) {
 	for _, repo := range manifestRepoNames(root) {
-		if pushedRepos[repo] {
+		if skip[repo] {
 			continue
 		}
 		dir := filepath.Join(root, "repos", repo)
@@ -612,29 +645,82 @@ func MigrateProject(r gitx.Runner, opts MigrateOptions) (MigrateResult, error) {
 			})
 		}
 	}
+}
 
-	linked, err := LinkProject(r, ProjectLinkOptions{
-		Root:                 root,
-		Missing:              MissingAbort,
-		URLPolicy:            opts.URLPolicy,
-		SkipMissing:          true,
-		TolerateMissingRepos: true,
-	})
+// isUnderDir reports whether path is inside dir.
+func isUnderDir(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
 	if err != nil {
-		return result, err
+		return false
 	}
-	result.Agents = linked.Agents
-	result.Entries = linked.Entries
-	result.Warnings = append(result.Warnings, linked.Warnings...)
-	for _, change := range configChanges {
-		if err := config.SaveRaw(filepath.Dir(change.file.Path), change.data); err != nil {
-			result.Warnings = append(result.Warnings, materialize.Warning{
-				Code:   WarningConfigWrite,
-				Params: map[string]string{"file": change.file.Path},
-			})
+	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+// loomUnpublished reports whether a modified versioned loom format file has a
+// working format newer than the one committed in HEAD. Read errors count as
+// false and never stop the command.
+func loomUnpublished(r gitx.Runner, loom string) bool {
+	res, err := r.Run(context.Background(), loom, gitx.Opts{},
+		"diff", "--name-only", "-z", "--diff-filter=M", "HEAD")
+	if err != nil {
+		return false
+	}
+	for _, rel := range strings.Split(res.Stdout, "\x00") {
+		if rel == "" || !isLoomFormatFile(rel) {
+			continue
+		}
+		work, ok := fileFormatAt(filepath.Join(loom, filepath.FromSlash(rel)))
+		if !ok {
+			continue
+		}
+		raw, err := gitShow(r, loom, "HEAD", rel)
+		if err != nil {
+			continue
+		}
+		head, ok := formatOfBytes(raw)
+		if !ok {
+			continue
+		}
+		if formatid.Compare(work, head) > 0 {
+			return true
 		}
 	}
-	return result, nil
+	return false
+}
+
+// isLoomFormatFile matches the versioned files that carry a format in the loom.
+func isLoomFormatFile(rel string) bool {
+	rel = filepath.ToSlash(rel)
+	if rel == "loom.json" || rel == ledger.Path {
+		return true
+	}
+	parts := strings.Split(rel, "/")
+	if len(parts) == 3 && parts[0] == loompath.Root && parts[2] == "knowledge.json" {
+		return true
+	}
+	if len(parts) == 4 && parts[0] == loompath.Root && parts[2] == "mcp" &&
+		strings.EqualFold(filepath.Ext(parts[3]), ".json") {
+		return true
+	}
+	return false
+}
+
+func fileFormatAt(path string) (formatid.ID, bool) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return formatid.ID{}, false
+	}
+	return formatOfBytes(raw)
+}
+
+func formatOfBytes(raw []byte) (formatid.ID, bool) {
+	var header struct {
+		Format formatid.ID `json:"format"`
+	}
+	if err := json.Unmarshal(raw, &header); err != nil {
+		return formatid.ID{}, false
+	}
+	return header.Format, true
 }
 
 // enrichMCPReposError adds the server name (the file name) to the migration

@@ -2,15 +2,20 @@ package ops
 
 import (
 	"context"
+	"encoding/json"
+	"path"
 	"path/filepath"
 	"strings"
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formaterr"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formatid"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/loompath"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/materialize"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/mcp"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/migrate"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/store"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/urlnorm"
 )
@@ -44,6 +49,12 @@ func PullLoom(r gitx.Runner, opts LoomPullOptions) (LoomPullResult, error) {
 	}
 	loom := filepath.Join(root, "loom")
 	if _, err := loomRemote(r, loom); err != nil {
+		return LoomPullResult{}, err
+	}
+	if err := store.EnsureWritable(filepath.Join(root, ".trama", "state.json")); err != nil {
+		return LoomPullResult{}, err
+	}
+	if _, err := migrate.Default().PendingProject(root); err != nil && failure.Is(err, failure.CodeFormatNewer) {
 		return LoomPullResult{}, err
 	}
 
@@ -143,7 +154,7 @@ func validateRemoteFormats(r gitx.Runner, loom, ref string, policy urlnorm.Polic
 		return err
 	}
 	var manifest format.Manifest
-	if err := store.DecodeFormatted(data, "loom.json", format.SupportedManifestFormat, &manifest); err != nil {
+	if err := store.DecodeFormatted(data, remoteReadName("loom.json", data), format.SupportedManifestFormat, &manifest); err != nil {
 		return err
 	}
 	if err := manifest.ValidateWith(policy); err != nil {
@@ -157,10 +168,63 @@ func validateRemoteFormats(r gitx.Runner, loom, ref string, policy urlnorm.Polic
 			return err
 		}
 		var knowledge format.Knowledge
-		if err := store.DecodeFormatted(data, file, format.SupportedKnowledgeFormat, &knowledge); err != nil {
+		if err := store.DecodeFormatted(data, remoteReadName(file, data), format.SupportedKnowledgeFormat, &knowledge); err != nil {
 			return err
 		}
 		if err := knowledge.Validate(); err != nil {
+			return err
+		}
+	}
+	if err := validateRemoteMCP(r, loom, ref); err != nil {
+		return err
+	}
+	return nil
+}
+
+// remoteReadName prefixes a remote loom-relative name when the file belongs
+// to an unknown family, so the notice matches the local view of the file.
+func remoteReadName(file string, data []byte) string {
+	var header struct {
+		Format formatid.ID `json:"format"`
+	}
+	if err := json.Unmarshal(data, &header); err != nil || header.Format.IsZero() ||
+		formatid.KnownFamily(header.Format.Family) {
+		return file
+	}
+	if strings.HasPrefix(file, "loom/") {
+		return file
+	}
+	return "loom/" + file
+}
+
+// validateRemoteMCP checks readable unknown-family MCP files before merging:
+// an unreadable one stops with E_FORMAT_NEWER and changes nothing.
+func validateRemoteMCP(r gitx.Runner, loom, ref string) error {
+	res, err := r.Run(context.Background(), loom, gitx.Opts{}, "ls-tree", "-r", "--name-only", ref, "--", loompath.Root)
+	if err != nil {
+		return nil
+	}
+	for _, file := range strings.Split(res.Stdout, "\n") {
+		file = strings.TrimSpace(file)
+		if file == "" || !strings.EqualFold(path.Ext(file), ".json") {
+			continue
+		}
+		parts := strings.Split(file, "/")
+		if len(parts) != 4 || parts[0] != loompath.Root || parts[2] != "mcp" {
+			continue
+		}
+		data, err := gitShow(r, loom, ref, file)
+		if err != nil {
+			return err
+		}
+		var header struct {
+			Format formatid.ID `json:"format"`
+		}
+		if err := json.Unmarshal(data, &header); err != nil || header.Format.IsZero() ||
+			formatid.KnownFamily(header.Format.Family) {
+			continue
+		}
+		if _, err := mcp.ParseNamed("loom/"+file, data); err != nil {
 			return err
 		}
 	}

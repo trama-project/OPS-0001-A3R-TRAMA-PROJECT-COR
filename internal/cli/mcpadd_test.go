@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/i18n"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/urlnorm"
 )
 
@@ -22,6 +24,7 @@ func setCLIStdin(t *testing.T, interactive bool, content string) {
 }
 
 func TestMCPAddCLITextJSONAndErrors(t *testing.T) {
+	t.Setenv("SHELL", "/bin/bash")
 	env := v2CLIEnv(t)
 	_, root, run := newCLIMCPProject(t, env)
 
@@ -33,7 +36,7 @@ func TestMCPAddCLITextJSONAndErrors(t *testing.T) {
 	}
 	setCommand, otherSetCommand := "read -rsp 'API_TOKEN: ' v", "Read-Host"
 	if runtime.GOOS == "windows" {
-		setCommand, otherSetCommand = "$v = Read-Host 'API_TOKEN'; [Environment]::SetEnvironmentVariable('API_TOKEN', $v, 'User')", "read -rsp"
+		setCommand, otherSetCommand = "$v = (New-Object System.Net.NetworkCredential('', (Read-Host 'API_TOKEN' -AsSecureString))).Password; [Environment]::SetEnvironmentVariable('API_TOKEN', $v, 'User'); $env:API_TOKEN = $v; Remove-Variable v", "read -rsp"
 	}
 	for _, want := range []string{
 		"mcpServers", "db", "loom/knowledge/main/mcp/db.json",
@@ -456,11 +459,16 @@ func TestMCPShowVariableStatusLanguage(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("show = %q/%q/%d", stdout, stderr, code)
 	}
-	if !strings.Contains(stdout, "definida") || !strings.Contains(stdout, "falta") {
-		t.Errorf("Spanish show output missing translated statuses:\n%s", stdout)
+	if !strings.Contains(stdout, "variable "+present+": [DEFINED - SET]") {
+		t.Errorf("Spanish show output missing fixed present status:\n%s", stdout)
 	}
-	if strings.Contains(stdout, "defined") || strings.Contains(stdout, "missing") {
-		t.Errorf("Spanish show output used English statuses:\n%s", stdout)
+	if !strings.Contains(stdout, "variable "+missing+": [UNDEFINED - UNSET]") {
+		t.Errorf("Spanish show output missing fixed missing status:\n%s", stdout)
+	}
+	for _, word := range []string{"definida", "falta"} {
+		if strings.Contains(stdout, word) {
+			t.Errorf("Spanish show output translated the status label (%s):\n%s", word, stdout)
+		}
 	}
 	_, rootEn, runEn := newCLIMCPProject(t, base)
 	writeCLIFile(t, filepath.Join(rootEn, "loom"), "knowledge/main/mcp/db.json", `{
@@ -473,8 +481,9 @@ func TestMCPShowVariableStatusLanguage(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("English show = %q/%q/%d", stdout, stderr, code)
 	}
-	if !strings.Contains(stdout, "defined") || !strings.Contains(stdout, "missing") {
-		t.Errorf("English show output missing statuses:\n%s", stdout)
+	if !strings.Contains(stdout, "variable "+present+": [DEFINED - SET]") ||
+		!strings.Contains(stdout, "variable "+missing+": [UNDEFINED - UNSET]") {
+		t.Errorf("English show output missing fixed statuses:\n%s", stdout)
 	}
 }
 
@@ -867,5 +876,55 @@ func TestMCPAddP26TextAndJSONNoLeak(t *testing.T) {
 	}
 	if !strings.Contains(string(data), "API_KEY=${API_KEY} server") {
 		t.Errorf("argument was not preserved whole:\n%s", data)
+	}
+}
+
+func TestMCPAddAndRemoveUnknownLayerMessage(t *testing.T) {
+	env := v2CLIEnv(t)
+	_, _, run := newCLIMCPProject(t, env)
+	setCLIStdin(t, false, "")
+
+	want := i18n.T("en", "error.knowledge.missing", map[string]string{"knowledge": "nope"})
+	if strings.Contains(want, "repository") || strings.Contains(want, "{repo}") {
+		t.Fatalf("missing-layer message names a repository: %q", want)
+	}
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{"add unknown layer", []string{"mcp", ":add", "--knowledge", "nope"}},
+		{"remove unknown layer", []string{"mcp", ":remove", "--knowledge", "nope", "db"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name+" text", func(t *testing.T) {
+			stdout, stderr, code := run(tc.args...)
+			if code != 1 || stdout != "" || !strings.Contains(stderr, want) ||
+				strings.Contains(stderr, "repository") || strings.Contains(stderr, "referenced by") {
+				t.Errorf("%v = %q/%q/%d, want %q", tc.args, stdout, stderr, code, want)
+			}
+		})
+		t.Run(tc.name+" json", func(t *testing.T) {
+			args := append([]string{"--json"}, tc.args...)
+			stdout, stderr, code := run(args...)
+			if code != 1 || stderr != "" {
+				t.Fatalf("%v = %q/%q/%d", args, stdout, stderr, code)
+			}
+			var envelope struct {
+				OK    bool           `json:"ok"`
+				Error *jsonErrorData `json:"error"`
+			}
+			if err := json.Unmarshal([]byte(stdout), &envelope); err != nil {
+				t.Fatal(err)
+			}
+			if envelope.OK || envelope.Error == nil ||
+				envelope.Error.Code != failure.CodeKnowledgeUnknown ||
+				envelope.Error.Message != want ||
+				envelope.Error.Params["knowledge"] != "nope" {
+				t.Errorf("%v json error = %+v", args, envelope.Error)
+			}
+			if _, hasRepo := envelope.Error.Params["repo"]; hasRepo {
+				t.Errorf("%v json error carries repo: %+v", args, envelope.Error.Params)
+			}
+		})
 	}
 }

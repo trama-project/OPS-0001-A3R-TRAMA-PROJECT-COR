@@ -54,6 +54,7 @@ type ParsedServer struct {
 	OmittedOptions   []string
 	OmittedOptionals []OptionalUse
 	RepeatedArgs     []string
+	PlaceholderVars  []string
 }
 
 // AddResult is the result of parsing an mcp :add input.
@@ -1033,7 +1034,7 @@ func argDefaultSecretContext(args []string, index int) bool {
 	}
 	if strings.HasPrefix(arg, "--") {
 		name, _, _ := strings.Cut(arg[2:], "=")
-		if isSensitiveName(name) {
+		if isSensitiveFlagName(name) {
 			return true
 		}
 	}
@@ -1068,7 +1069,7 @@ func isSensitiveFlag(token string) bool {
 	if idx := strings.Index(name, "="); idx >= 0 {
 		return false
 	}
-	return isSensitiveName(name)
+	return isSensitiveFlagName(name)
 }
 
 var (
@@ -1083,7 +1084,7 @@ func argumentValueIsNonSecret(value string) bool {
 }
 
 func sensitiveFlagValueAllowed(flag, value string) bool {
-	if strings.HasPrefix(value, "--") {
+	if strings.HasPrefix(value, "--") || isShortSingleOption(value) {
 		return true
 	}
 	if flag == "--header" || flag == "-H" {
@@ -1144,7 +1145,7 @@ func classifyRiskyAssignment(arg string) (riskyAssignmentKind, string) {
 		}
 		name = body[:eq]
 		value = body[eq+1:]
-		if !isSensitiveName(name) {
+		if !isSensitiveFlagName(name) {
 			return riskyAssignmentNone, ""
 		}
 		varName = sanitizeVarKey(name)
@@ -1336,11 +1337,11 @@ func textHasLiteralSecretFlagOrAssignment(value string) bool {
 	for _, match := range embeddedFlagPattern.FindAllStringSubmatch(value, -1) {
 		flag := match[1]
 		name := strings.TrimPrefix(flag, "--")
-		if flag != "--header" && !isSensitiveName(name) {
+		if flag != "--header" && !isSensitiveFlagName(name) {
 			continue
 		}
 		val := regexpValue(match)
-		if strings.HasPrefix(val, "--") {
+		if strings.HasPrefix(val, "--") || isShortSingleOption(val) {
 			continue
 		}
 		if flag == "--header" {
@@ -1395,6 +1396,8 @@ func parseAddServer(name string, raw json.RawMessage, detected detectedInput, ot
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
+
+	ph := newPlaceholderCtx(name, otherUses)
 
 	admitted := map[string]bool{
 		"type": true, "command": true, "args": true, "env": true, "environment": true,
@@ -1549,6 +1552,7 @@ func parseAddServer(name string, raw json.RawMessage, detected detectedInput, ot
 					map[string]string{"server": safeAddParam(name), "field": "command"})
 			}
 		}
+		command = ph.substituteCommand(command)
 		if valueHasLiteralSecret(command) {
 			return ParsedServer{}, addError(failure.CodeMCPSecret, "error.mcp.secret",
 				map[string]string{"server": safeAddParam(name), "field": "command"})
@@ -1584,6 +1588,7 @@ func parseAddServer(name string, raw json.RawMessage, detected detectedInput, ot
 		args = values
 	}
 	_ = hasArgsField
+	args = ph.substituteArgs(args)
 	for _, arg := range args {
 		kind, _ := classifyRiskyAssignment(arg)
 		if kind != riskyAssignmentReject && kind != riskyAssignmentRejectMixed {
@@ -1622,6 +1627,7 @@ func parseAddServer(name string, raw json.RawMessage, detected detectedInput, ot
 			return ParsedServer{}, addError(failure.CodeMCPField, "error.mcp.field.invalid",
 				map[string]string{"server": safeAddParam(name), "field": "url"})
 		}
+		rawURL = ph.substituteURL(rawURL)
 		if valueHasLiteralSecret(rawURL) {
 			return ParsedServer{}, addError(failure.CodeMCPSecret, "error.mcp.secret",
 				map[string]string{"server": safeAddParam(name), "field": "url"})
@@ -1675,6 +1681,9 @@ func parseAddServer(name string, raw json.RawMessage, detected detectedInput, ot
 					map[string]string{"server": safeAddParam(name), "field": "env"})
 			}
 		}
+		for key, value := range env {
+			env[key] = ph.substituteEnvValue(key, value)
+		}
 	}
 
 	var headers map[string]string
@@ -1689,6 +1698,9 @@ func parseAddServer(name string, raw json.RawMessage, detected detectedInput, ot
 				return ParsedServer{}, addError(failure.CodeMCPSecret, "error.mcp.secret",
 					map[string]string{"server": safeAddParam(name), "field": "headers"})
 			}
+		}
+		for key, value := range headers {
+			headers[key] = ph.substituteHeaderValue(key, value)
 		}
 	}
 
@@ -1800,7 +1812,7 @@ func parseAddServer(name string, raw json.RawMessage, detected detectedInput, ot
 
 	c := &importCtx{
 		server:      name,
-		used:        map[string]bool{},
+		used:        ph.used,
 		defaultSeen: map[string]bool{},
 	}
 	def := Definition{Name: name, Format: SupportedFormat, Type: serverType}
@@ -1810,12 +1822,12 @@ func parseAddServer(name string, raw json.RawMessage, detected detectedInput, ot
 	if len(args) > 0 {
 		def.Args = c.convertArgsPreserving(args, preservedArgs)
 	}
-	if hasCommand && textHasLiteralSecretFlagOrAssignment(def.Command) {
+	if hasCommand && textHasLiteralSecret(def.Command) {
 		return ParsedServer{}, addError(failure.CodeMCPSecret, "error.mcp.secret",
 			map[string]string{"server": safeAddParam(name), "field": "command"})
 	}
 	for i, arg := range def.Args {
-		if !preservedArgs[i] && textHasLiteralSecretFlagOrAssignment(arg) {
+		if !preservedArgs[i] && textHasLiteralSecret(arg) {
 			return ParsedServer{}, addError(failure.CodeMCPSecret, "error.mcp.secret",
 				map[string]string{"server": safeAddParam(name), "field": "args"})
 		}
@@ -1940,10 +1952,11 @@ func parseAddServer(name string, raw json.RawMessage, detected detectedInput, ot
 
 	vars := buildVarUses(def, defaults, fullHeaderVars)
 	return ParsedServer{
-		Name:        name,
-		Def:         def,
-		Vars:        vars,
-		CmdStripped: stripped,
+		Name:            name,
+		Def:             def,
+		Vars:            vars,
+		CmdStripped:     stripped,
+		PlaceholderVars: filterPlaceholderWarnings(def, ph.warnings()),
 	}, nil
 }
 

@@ -58,7 +58,7 @@ Unset variables impose no restriction. With `TRAMA_FAMILY` or `TRAMA_FORMATS`
 the installer picks the newest release in its built-in release table that
 satisfies every pin, prints the chosen version and the formats it writes, and
 uses that release's download URL; a bare `N` accepts either family (`loom=2`
-resolves to 1.7.0, `loom=1` to 2.0.0). With `TRAMA_VERSION` as well, that
+resolves to 1.7.0, `loom=1` to 2.1.0). With `TRAMA_VERSION` as well, that
 version must be in the table and satisfy the pins; the error shows what that
 version writes. If no release matches, the installer stops and says that
 nothing was installed or changed. All checks finish before asking, downloading

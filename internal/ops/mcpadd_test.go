@@ -283,7 +283,7 @@ func TestAddMCPWindowsCommandAndClaudeWarning(t *testing.T) {
 	}
 	for _, item := range result.Variables {
 		if item.Name == "ANTHROPIC_API_KEY" {
-			if !strings.Contains(item.SetCommand, "$v = Read-Host 'ANTHROPIC_API_KEY'; [Environment]::SetEnvironmentVariable('ANTHROPIC_API_KEY', $v, 'User'); $env:ANTHROPIC_API_KEY = $v; Remove-Variable v") {
+			if !strings.Contains(item.SetCommand, "$v = (New-Object System.Net.NetworkCredential('', (Read-Host 'ANTHROPIC_API_KEY' -AsSecureString))).Password; [Environment]::SetEnvironmentVariable('ANTHROPIC_API_KEY', $v, 'User'); $env:ANTHROPIC_API_KEY = $v; Remove-Variable v") {
 				t.Errorf("windows command = %q", item.SetCommand)
 			}
 			if strings.Contains(item.SetCommand, "&&") {

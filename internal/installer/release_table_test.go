@@ -78,6 +78,7 @@ func TestReleaseTablesIdenticalAndCurrent(t *testing.T) {
 		"1.6.2 legacy 2 1 2 1 1 1 1",
 		"1.7.0 legacy 2 1 2 1 1 1 1",
 		"2.0.0 cherenkov 1 1 1 1 1 1 1",
+		"2.1.0 cherenkov 1 1 1 1 1 1 1",
 	}
 	if strings.Join(shTable, "\n") != strings.Join(expected, "\n") {
 		t.Fatalf("release table does not match the plan:\ngot:\n%s\nwant:\n%s", strings.Join(shTable, "\n"), strings.Join(expected, "\n"))

@@ -1141,6 +1141,21 @@ func ApplyImport(r gitx.Runner, opts ImportOptions) (ImportResult, error) {
 	if err != nil {
 		return result, err
 	}
+	// Only Trama format files are checked: imported documents, knowledge
+	// contents and skill files may be ordinary JSON with a "format" key.
+	var targets []string
+	targets = append(targets,
+		stateFilePath(root),
+		manifestFilePath(loom),
+		loompath.File(loom, into, "knowledge.json"),
+		filepath.Join(loom, filepath.FromSlash(ledger.Path)),
+	)
+	for _, file := range plan.mcpFiles {
+		targets = append(targets, file.target)
+	}
+	if err := store.EnsureWritable(targets...); err != nil {
+		return result, err
+	}
 	if manifest.Skills == nil {
 		manifest.Skills = map[string]format.Skill{}
 	}

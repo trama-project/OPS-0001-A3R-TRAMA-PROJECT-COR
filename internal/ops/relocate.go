@@ -130,6 +130,13 @@ func RelocateLoom(r gitx.Runner, opts LoomRelocateOptions) (LoomRelocateResult, 
 	if opts.DryRun {
 		return result, nil
 	}
+	paths := []string{stateFilePath(root)}
+	for _, target := range targets {
+		paths = append(paths, filepath.Join(target.dir, ".trama-loomref.json"))
+	}
+	if err := store.EnsureWritable(paths...); err != nil {
+		return result, err
+	}
 
 	if !sameURL(current, opts.URL, opts.URLPolicy) && st.PendingRelocation == nil && !sameURL(oldURL, opts.URL, opts.URLPolicy) {
 		st.PendingRelocation = &format.PendingRelocation{Old: oldURL, New: opts.URL}
@@ -232,6 +239,9 @@ func RelocateRepo(r gitx.Runner, opts RepoRelocateOptions) (RepoRelocateResult, 
 	}
 
 	result := RepoRelocateResult{Name: opts.Name, OldURL: manifest.Repos[index].URL, NewURL: opts.URL}
+	if err := store.EnsureWritable(manifestFilePath(loom)); err != nil {
+		return result, err
+	}
 	dir := filepath.Join(root, "repos", opts.Name)
 	if info, err := os.Stat(dir); err == nil && info.IsDir() {
 		if _, err := r.Run(context.Background(), dir, gitx.Opts{},

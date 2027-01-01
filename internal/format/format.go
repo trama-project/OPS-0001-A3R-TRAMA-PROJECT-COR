@@ -117,8 +117,9 @@ func (m *Manifest) Validate() error {
 
 // ValidateWith is Validate with a URL policy. Tests that use local file
 // remotes pass urlnorm.Policy{AllowFile: true}; production uses Validate.
-func (m *Manifest) ValidateWith(policy urlnorm.Policy) error {
+func (m *Manifest) ValidateWith(policy urlnorm.Policy) (err error) {
 	const file = "loom.json"
+	defer unknownValidation(&err, file, m.Format, SupportedManifestFormat)
 	if err := validateFormat(file, m.Format, SupportedManifestFormat); err != nil {
 		return err
 	}
@@ -208,7 +209,8 @@ func (r Repo) KnowledgeName() string {
 
 // ValidateLoom is ValidateWith plus the rule that every knowledge named by a
 // repository exists as knowledge/<k>/knowledge.json under loom.
-func (m *Manifest) ValidateLoom(loom string, policy urlnorm.Policy) error {
+func (m *Manifest) ValidateLoom(loom string, policy urlnorm.Policy) (err error) {
+	defer unknownValidation(&err, "loom.json", m.Format, SupportedManifestFormat)
 	if err := m.ValidateWith(policy); err != nil {
 		return err
 	}
@@ -227,8 +229,9 @@ func (m *Manifest) ValidateLoom(loom string, policy urlnorm.Policy) error {
 }
 
 // Validate checks the knowledge format and selections.
-func (k *Knowledge) Validate() error {
+func (k *Knowledge) Validate() (err error) {
 	const file = "knowledge.json"
+	defer unknownValidation(&err, file, k.Format, SupportedKnowledgeFormat)
 	if err := validateFormat(file, k.Format, SupportedKnowledgeFormat); err != nil {
 		return err
 	}
@@ -278,8 +281,9 @@ func (p *Pointer) Validate() error {
 
 // ValidateWith is Validate with a URL policy. Tests that use local file
 // remotes pass urlnorm.Policy{AllowFile: true}; production uses Validate.
-func (p *Pointer) ValidateWith(policy urlnorm.Policy) error {
+func (p *Pointer) ValidateWith(policy urlnorm.Policy) (err error) {
 	const file = ".trama-loomref.json"
+	defer unknownValidation(&err, file, p.Format, SupportedPointerFormat)
 	if err := validateFormat(file, p.Format, SupportedPointerFormat); err != nil {
 		return err
 	}
@@ -293,8 +297,9 @@ func (p *Pointer) ValidateWith(policy urlnorm.Policy) error {
 }
 
 // Validate checks the state format, agents, targets and exclude blocks.
-func (s *State) Validate() error {
+func (s *State) Validate() (err error) {
 	const file = ".trama/state.json"
+	defer unknownValidation(&err, file, s.Format, SupportedStateFormat)
 	if err := validateFormat(file, s.Format, SupportedStateFormat); err != nil {
 		return err
 	}
@@ -369,9 +374,18 @@ func (s *State) Validate() error {
 	return nil
 }
 
-// validateFormat checks the format against the supported one.
+// validateFormat checks the format against the supported one, accepting a
+// readable unknown family.
 func validateFormat(file string, found, supported formatid.ID) error {
-	return formaterr.Check(file, found, supported)
+	return formaterr.CheckRead(file, found, supported)
+}
+
+// unknownValidation turns any validation failure of an unknown-family file
+// into E_FORMAT_NEWER: its shape could not be read with confidence.
+func unknownValidation(err *error, file string, found, supported formatid.ID) {
+	if *err != nil && !formatid.KnownFamily(found.Family) {
+		*err = formaterr.Newer(file, found, supported)
+	}
 }
 
 func formatInvalid(file string) *failure.Error {

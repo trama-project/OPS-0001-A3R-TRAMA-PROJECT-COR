@@ -95,7 +95,9 @@ objeto, campo de primer nivel desconocido, tipo erróneo en un campo conocido,
 clave de override no permitida u `oauth` con un campo desconocido o de tipo
 erróneo) con `E_FORMAT_INVALID`
 nombrando su ruta relativa, porque no puede revisarlo en busca de secretos; un
-formato MCP más nuevo sigue deteniendo con `E_FORMAT_NEWER`. `project :migrate`
+formato MCP más nuevo sigue deteniendo con `E_FORMAT_NEWER`, uno legible de
+familia desconocida avisa `W_FORMAT_FAMILY_UNKNOWN` y se usa, y uno ilegible se
+detiene con `E_FORMAT_NEWER` sin contar como dañado. `project :migrate`
 (también `--dry-run`) avisa `W_MCP_ARGS_REF` (`name`, `path`) por cada MCP
 pendiente cuyo `args` contenga un `${` que no abre una referencia `${NOMBRE}`;
 no muestra el argumento ni impide migrar, pero la definición migrada puede quedar
@@ -158,10 +160,18 @@ fuera de él. Una config ausente, dañada o de una familia desconocida se ignora
 `W_CONFIG_WRITE_FAILED` sin deshacer la migración del proyecto. `--dry-run` no
 escribe nada.
 
-Si un archivo usa la misma familia con una versión más nueva (`cherenkov-2`) o
-una familia desconocida (por ejemplo `casimir-1`), el comando se detiene con
-`E_FORMAT_NEWER` (`error.format.newer` o `error.format.family_unknown`) y no
-cambia nada. Trama 1.7.0 no entiende Cherenkov y responde «formato inválido»
+Si un archivo usa la misma familia con una versión más nueva (`cherenkov-2`), el
+comando se detiene con `E_FORMAT_NEWER` (`error.format.newer`) y no cambia nada
+en todos los comandos. Un archivo legible de una familia desconocida (por
+ejemplo `casimir-1`) avisa `W_FORMAT_FAMILY_UNKNOWN` una vez por comando y
+familia y se lee: los comandos de lectura y `project :link` cuando no escribe ese
+archivo continúan, mientras que cualquier comando que fuera a escribirlo o
+borrarlo, `project :migrate` (también `--dry-run`) y `loom :push` se detienen con
+`E_FORMAT_NEWER` (`error.format.family_unknown`) antes de cualquier efecto. Un
+archivo que no se puede decodificar o validar también se detiene con
+`E_FORMAT_NEWER`. `project :status` y `:doctor` avisan y salen con 0, y la
+configuración global de familia desconocida se sigue ignorando con su aviso
+propio. Trama 1.7.0 no entiende Cherenkov y responde «formato inválido»
 (`E_FORMAT_INVALID`); actualiza a todo el equipo a 2.0 antes de traer un loom
 migrado.
 

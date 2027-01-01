@@ -72,6 +72,9 @@ func (g *Guard) AllowPrompt(interactive bool) {
 // whether the pointer was written and whether a commit is still needed (for
 // example, when a previous commit failed and left it uncommitted).
 func (g *Guard) WritePointer(p format.Pointer) (bool, bool, error) {
+	if err := store.EnsureWritable(g.pointerPath()); err != nil {
+		return false, false, err
+	}
 	p.Format = format.SupportedPointerFormat
 	if err := p.ValidateWith(g.policy); err != nil {
 		return false, false, err
@@ -122,6 +125,9 @@ func (g *Guard) CommitPointer(subject string) error {
 // removal when the pointer is already in HEAD. An uncommitted pointer is
 // unstaged and deleted without a commit.
 func (g *Guard) RemovePointer(loom string) (bool, error) {
+	if err := store.EnsureWritable(g.pointerPath()); err != nil {
+		return false, err
+	}
 	if err := g.ensureNoReparse(); err != nil {
 		return false, err
 	}
@@ -175,32 +181,13 @@ func (g *Guard) RemovePointer(loom string) (bool, error) {
 	return true, nil
 }
 
-// HasUnpushedMigration reports whether the current branch has a pointer
-// migration commit that has not been pushed yet. With an upstream it inspects
-// @{u}..HEAD; with no upstream it decides from HEAD.
+// HasUnpushedMigration reports whether HEAD has a pointer migration commit
+// that is not in any local remote-tracking reference. It never fetches, so a
+// branch without upstream whose migration commit is already published does not
+// warn again.
 func (g *Guard) HasUnpushedMigration() (bool, error) {
 	ctx := context.Background()
-	branchRes, err := g.runner.Run(ctx, g.dir, gitx.Opts{}, "symbolic-ref", "--short", "HEAD")
-	if err != nil || strings.TrimSpace(branchRes.Stdout) == "" {
-		return g.hasCommitSubject(ctx, "HEAD")
-	}
-	branch := strings.TrimSpace(branchRes.Stdout)
-	remoteRes, err := g.runner.Run(ctx, g.dir, gitx.Opts{}, "config", "branch."+branch+".remote")
-	if err != nil || strings.TrimSpace(remoteRes.Stdout) == "" {
-		return g.hasCommitSubject(ctx, "HEAD")
-	}
-	mergeRes, err := g.runner.Run(ctx, g.dir, gitx.Opts{}, "config", "branch."+branch+".merge")
-	if err != nil || strings.TrimSpace(mergeRes.Stdout) == "" {
-		return g.hasCommitSubject(ctx, "HEAD")
-	}
-	if _, err := g.runner.Run(ctx, g.dir, gitx.Opts{}, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"); err != nil {
-		return g.hasCommitSubject(ctx, "HEAD")
-	}
-	return g.hasCommitSubject(ctx, "@{u}..HEAD")
-}
-
-func (g *Guard) hasCommitSubject(ctx context.Context, revRange string) (bool, error) {
-	res, err := g.runner.Run(ctx, g.dir, gitx.Opts{}, "log", "--format=%s", revRange)
+	res, err := g.runner.Run(ctx, g.dir, gitx.Opts{}, "log", "--format=%s", "HEAD", "--not", "--remotes")
 	if err != nil {
 		return false, nil
 	}
@@ -287,6 +274,9 @@ func (g *Guard) RestorePointer(data []byte) error {
 	if err := g.ensureNoReparse(); err != nil {
 		return err
 	}
+	if err := store.EnsureWritable(g.pointerPath()); err != nil {
+		return err
+	}
 	if err := store.WriteRaw(g.pointerPath(), data); err != nil {
 		return err
 	}
@@ -356,6 +346,9 @@ func (g *Guard) WriteMigratedPointer(data []byte, loom string) (bool, error) {
 	if err != nil || !changed {
 		return false, err
 	}
+	if err := store.EnsureWritable(g.pointerPath()); err != nil {
+		return false, err
+	}
 	if err := store.WriteRaw(g.pointerPath(), data); err != nil {
 		return false, err
 	}
@@ -401,6 +394,9 @@ type pointerHeader struct {
 // does not commit; the caller runs the scoped commit. A pointer that belongs to
 // any other loom is E_POINTER_FOREIGN.
 func (g *Guard) RelocatePointer(oldLoom, newLoom string) (bool, error) {
+	if err := store.EnsureWritable(g.pointerPath()); err != nil {
+		return false, err
+	}
 	if err := g.ensureNoReparse(); err != nil {
 		return false, err
 	}

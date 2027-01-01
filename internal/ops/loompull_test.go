@@ -8,6 +8,7 @@ import (
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formaterr"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/ops"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/store"
@@ -249,9 +250,8 @@ func TestPullLoomRemovedRepoUndoesMaterializations(t *testing.T) {
 	}
 }
 
-func TestPullLoomUnknownFamilyLeavesTreeUntouched(t *testing.T) {
+func TestPullLoomUnknownFamilyProceedsAndWarns(t *testing.T) {
 	skipShort(t)
-	t.Parallel()
 	r := newRunnerWithHome(t, true)
 	root, _, other := pushedLoom(t, r)
 
@@ -266,23 +266,32 @@ func TestPullLoomUnknownFamilyLeavesTreeUntouched(t *testing.T) {
 	}
 	commitAndPush(t, r, other, "chore: unknown family")
 
-	loom := filepath.Join(root, "loom")
-	before := run(t, r, loom, "rev-parse", "HEAD")
-	beforeFile, err := os.ReadFile(filepath.Join(loom, "knowledge/main/knowledge.json"))
+	formaterr.Reset()
+	result, err := pullLoom(t, r, root)
+	if err != nil {
+		t.Fatalf("PullLoom unknown family = %v, want it to keep reading", err)
+	}
+	if !result.Updated || result.UpToDate {
+		t.Errorf("result = %+v, want updated", result)
+	}
+	notice := formaterr.Drain()
+	if len(notice) != 1 || notice[0].Family != "casimir" || notice[0].Supported != "cherenkov-1" {
+		t.Fatalf("notices = %+v, want one casimir notice", notice)
+	}
+	found := false
+	for _, file := range notice[0].Files {
+		if strings.HasSuffix(filepath.ToSlash(file), "knowledge/main/knowledge.json") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("notice files = %v, want the knowledge file", notice[0].Files)
+	}
+	afterFile, err := os.ReadFile(filepath.Join(root, "loom", "knowledge", "main", "knowledge.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	_, err = pullLoom(t, r, root)
-	requireFailure(t, err, failure.CodeFormatNewer, "error.format.family_unknown")
-	if got := run(t, r, loom, "rev-parse", "HEAD"); got != before {
-		t.Errorf("HEAD moved from %s to %s", before, got)
-	}
-	afterFile, err := os.ReadFile(filepath.Join(loom, "knowledge/main/knowledge.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(afterFile) != string(beforeFile) {
-		t.Error("the local knowledge.json changed before the format check")
+	if string(afterFile) != string(data) {
+		t.Error("the pulled knowledge.json does not match the remote unknown-family file")
 	}
 }

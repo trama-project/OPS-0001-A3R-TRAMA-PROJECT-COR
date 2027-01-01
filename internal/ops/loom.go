@@ -57,6 +57,11 @@ func PushLoom(r gitx.Runner, opts LoomPushOptions) (LoomPushResult, error) {
 	}
 	loom := filepath.Join(root, "loom")
 
+	message := normalizeLoomMessage(opts.Message)
+	if opts.Message != "" && strings.TrimSpace(message) == "" {
+		return LoomPushResult{}, failure.New(failure.CodeCLIInvalidValue, "error.cli.message_blank", nil)
+	}
+
 	if _, err := loomRemote(r, loom); err != nil {
 		return LoomPushResult{}, err
 	}
@@ -97,7 +102,7 @@ func PushLoom(r gitx.Runner, opts LoomPushOptions) (LoomPushResult, error) {
 	}
 
 	if len(changes) > 0 {
-		subject := opts.Message
+		subject := message
 		if subject == "" {
 			subject = LoomCommitSubject
 		}
@@ -106,7 +111,7 @@ func PushLoom(r gitx.Runner, opts LoomPushOptions) (LoomPushResult, error) {
 			return result, err
 		}
 		if _, err := r.Run(context.Background(), loom, gitx.Opts{Interactive: opts.Interactive},
-			"commit", "-q", "-m", subject, "-m", LoomGeneratedTrailer); err != nil {
+			"commit", "-q", "--cleanup=whitespace", "-m", subject, "-m", LoomGeneratedTrailer); err != nil {
 			return result, err
 		}
 		result.Committed = true
@@ -148,6 +153,14 @@ func PushLoom(r gitx.Runner, opts LoomPushOptions) (LoomPushResult, error) {
 	}
 	result.Pushed = true
 	return result, nil
+}
+
+// normalizeLoomMessage turns CRLF and lone CR into LF, then removes leading
+// and trailing line breaks, before committing and before reporting the subject.
+func normalizeLoomMessage(message string) string {
+	message = strings.ReplaceAll(message, "\r\n", "\n")
+	message = strings.ReplaceAll(message, "\r", "\n")
+	return strings.Trim(message, "\n")
 }
 
 // loomChanges lists the porcelain entries of the loom, excluding pure

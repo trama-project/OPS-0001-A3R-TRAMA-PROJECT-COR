@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formaterr"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formatid"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/linkfs"
 )
@@ -158,6 +159,27 @@ func Parse(data []byte) (Definition, error) {
 	return d, nil
 }
 
+// ParseNamed parses data read from path. A readable file of an unknown family
+// is noted; an unknown-family file that does not parse is E_FORMAT_NEWER.
+func ParseNamed(path string, data []byte) (Definition, error) {
+	var header struct {
+		Format formatid.ID `json:"format"`
+	}
+	headerErr := json.Unmarshal(data, &header)
+	unknown := headerErr == nil && !header.Format.IsZero() && !formatid.KnownFamily(header.Format.Family)
+	def, err := Parse(data)
+	if err != nil {
+		if unknown {
+			return Definition{}, formaterr.Newer(path, header.Format, SupportedFormat)
+		}
+		return Definition{}, err
+	}
+	if unknown {
+		formaterr.Note(path, header.Format, SupportedFormat)
+	}
+	return def, nil
+}
+
 func invalidReason(err error) error {
 	var formatErr *formatid.InvalidError
 	if errors.As(err, &formatErr) {
@@ -175,7 +197,7 @@ func (d *Definition) Validate() error {
 	if d.Format.IsZero() {
 		return errors.New("missing format")
 	}
-	if !formatid.KnownFamily(d.Format.Family) || formatid.Compare(d.Format, SupportedFormat) > 0 {
+	if err := formaterr.CheckRead("", d.Format, SupportedFormat); err != nil {
 		return fmt.Errorf("unsupported format %s", d.Format.String())
 	}
 	if err := validateOS(d.OS); err != nil {
@@ -687,9 +709,18 @@ func Marshal(d Definition) ([]byte, error) {
 	return append(data, '\n'), nil
 }
 
-// Load reads every canonical file of dir. Invalid files are returned apart and
+// LoadedDefinition is one canonical definition together with the exact file
+// name and bytes it was read from.
+type LoadedDefinition struct {
+	Def  Definition
+	File string
+	Data []byte
+}
+
+// LoadEntries reads every canonical file of dir and returns the exact file name
+// and bytes that produced each definition. Invalid files are returned apart and
 // never fail the caller. Symlinks and non-regular files are ignored.
-func Load(dir string) ([]Definition, []Invalid, error) {
+func LoadEntries(dir string) ([]LoadedDefinition, []Invalid, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -697,7 +728,7 @@ func Load(dir string) ([]Definition, []Invalid, error) {
 		}
 		return nil, nil, err
 	}
-	var defs []Definition
+	var defs []LoadedDefinition
 	var invalid []Invalid
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.EqualFold(path.Ext(entry.Name()), ".json") {
@@ -717,16 +748,42 @@ func Load(dir string) ([]Definition, []Invalid, error) {
 			invalid = append(invalid, Invalid{Name: name, File: entry.Name(), Reason: "unreadable file"})
 			continue
 		}
+		var header struct {
+			Format formatid.ID `json:"format"`
+		}
+		headerErr := json.Unmarshal(data, &header)
+		unknown := headerErr == nil && !header.Format.IsZero() && !formatid.KnownFamily(header.Format.Family)
+		path := filepath.Join(dir, entry.Name())
 		def, err := Parse(data)
 		if err != nil {
+			if unknown {
+				return nil, nil, formaterr.Newer(path, header.Format, SupportedFormat)
+			}
 			invalid = append(invalid, Invalid{Name: name, File: entry.Name(), Reason: err.Error(), MigrationPending: IsMigrationPending(err)})
 			continue
 		}
+		if unknown {
+			formaterr.Note(path, header.Format, SupportedFormat)
+		}
 		def.Name = name
-		defs = append(defs, def)
+		defs = append(defs, LoadedDefinition{Def: def, File: entry.Name(), Data: data})
 	}
-	sort.Slice(defs, func(i, j int) bool { return defs[i].Name < defs[j].Name })
+	sort.Slice(defs, func(i, j int) bool { return defs[i].Def.Name < defs[j].Def.Name })
 	sort.Slice(invalid, func(i, j int) bool { return invalid[i].Name < invalid[j].Name })
+	return defs, invalid, nil
+}
+
+// Load reads every canonical file of dir. Invalid files are returned apart and
+// never fail the caller. Symlinks and non-regular files are ignored.
+func Load(dir string) ([]Definition, []Invalid, error) {
+	entries, invalid, err := LoadEntries(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	defs := make([]Definition, 0, len(entries))
+	for _, entry := range entries {
+		defs = append(defs, entry.Def)
+	}
 	return defs, invalid, nil
 }
 

@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/config"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/console"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/driver"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formaterr"
@@ -45,6 +46,7 @@ func Run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 // runWithPolicy is Run with an explicit URL policy. Tests use it to allow
 // local file remotes; production calls Run, which rejects them.
 func runWithPolicy(args []string, env func(string) string, stdout, stderr io.Writer, policy urlnorm.Policy) int {
+	formaterr.Reset()
 	if len(args) > 0 && args[0] == "__complete" {
 		return runComplete(args[1:], env, stdout)
 	}
@@ -67,6 +69,9 @@ func runWithPolicy(args []string, env func(string) string, stdout, stderr io.Wri
 	}
 
 	lang, origin := config.ResolveLang(flagLang, envLang, cfg.Lang)
+	if quoteErr := unclosedQuote(args, inv); quoteErr != nil {
+		parseErr = quoteErr
+	}
 	if inv.Global.JSON {
 		if inv.Global.Help {
 			return writeJSONEnvelope(stdout, false, "", nil,
@@ -78,6 +83,7 @@ func runWithPolicy(args []string, env func(string) string, stdout, stderr io.Wri
 		return runJSON(inv, lang, dir, dirErr, loadErr, configPath, cfg, origin, stdout, policy)
 	}
 	p := newPrinter(inv, env, stdout, stderr)
+	defer writeFormatNotices(p, lang)
 	if loadErr != nil {
 		warnConfigIgnored(p, lang, configPath, loadErr)
 	}
@@ -111,6 +117,11 @@ func runWithPolicy(args []string, env func(string) string, stdout, stderr io.Wri
 	}
 	if inv.Subject == "project" && inv.Actions[0].Name == "join" {
 		return runProjectJoin(inv.Actions[0], lang, p, policy)
+	}
+	if inv.Subject == "mcp" && inv.Actions[0].Name == "show" {
+		if err := mcpShowRevealError(inv.Actions[0], stdout, false); err != nil {
+			return fail(p, lang, err)
+		}
 	}
 	if err := pendingGuard(inv.Subject, inv.Actions[0].Name); err != nil {
 		return fail(p, lang, err)
@@ -146,7 +157,7 @@ func runWithPolicy(args []string, env func(string) string, stdout, stderr io.Wri
 		case "add":
 			return runRepoAdd(inv.Actions[0], lang, p, policy)
 		case "fetch":
-			return runRepoFetch(lang, p, policy)
+			return runRepoFetch(inv.Actions[0], lang, p, policy)
 		case "list":
 			return runRepoList(lang, p, policy)
 		case "remove":
@@ -190,7 +201,7 @@ func runWithPolicy(args []string, env func(string) string, stdout, stderr io.Wri
 		case "add":
 			return runMCPAdd(inv.Actions[0], lang, p, policy)
 		case "show":
-			return runMCPShow(inv.Actions[0], lang, p, policy)
+			return runMCPShow(inv.Actions[0], lang, p, policy, stdout)
 		case "remove":
 			return runMCPRemove(inv.Actions[0], lang, p, policy)
 		case "list":
@@ -280,6 +291,9 @@ func runProjectLink(action grammar.Action, lang string, p *ui.Printer, policy ur
 	if code, blocked := pendingWrite(root, lang, p); blocked {
 		return code
 	}
+	if err := preflightWritable(cliStatePath(root)); err != nil {
+		return fail(p, lang, err)
+	}
 	interactive := stdinIsTerminal()
 	result, err := ops.LinkProject(runner, ops.ProjectLinkOptions{
 		Root:        root,
@@ -313,6 +327,9 @@ func runProjectUnlink(lang string, p *ui.Printer) int {
 	}
 	if code, blocked := pendingWrite(root, lang, p); blocked {
 		return code
+	}
+	if err := preflightWritable(cliStatePath(root)); err != nil {
+		return fail(p, lang, err)
 	}
 	result, err := ops.UnlinkProject(runner, root)
 	if err != nil {
@@ -526,6 +543,8 @@ func doctorKey(code string) string {
 		return "cli.project.doctor.knowledge_skills_all"
 	case ops.DoctorMCPInvalid:
 		return "cli.project.doctor.mcp_invalid"
+	case ops.WMCPSecret:
+		return "cli.project.doctor.mcp_secret"
 	case ops.WMCPVarMissing:
 		return "cli.project.doctor.mcp_var_missing"
 	case ops.WMCPVarChars:
@@ -594,7 +613,7 @@ func pendingAdvisory(root, lang string, p *ui.Printer) (int, bool) {
 		return fail(p, lang, err), true
 	}
 	for _, file := range files {
-		if file.Status == migrate.Newer {
+		if file.Status == migrate.Newer || file.Status == migrate.Unknown {
 			return fail(p, lang, formaterr.Newer(file.Path, file.Found, file.Supported)), true
 		}
 	}
@@ -672,6 +691,9 @@ func runLoomPull(lang string, p *ui.Printer, policy urlnorm.Policy) int {
 	if err != nil {
 		return fail(p, lang, err)
 	}
+	if err := preflightWritable(cliStatePath(root)); err != nil {
+		return fail(p, lang, err)
+	}
 	interactive := stdinIsTerminal()
 	stop := progress(p, lang, "cli.progress.pull", interactive)
 	result, err := ops.PullLoom(runner, ops.LoomPullOptions{
@@ -724,6 +746,11 @@ func runLoomRelocate(action grammar.Action, lang string, p *ui.Printer, policy u
 		return code
 	}
 	dryRun := action.Mod("dry-run") == "true"
+	if !dryRun {
+		if err := preflightWritable(cliStatePath(root)); err != nil {
+			return fail(p, lang, err)
+		}
+	}
 	result, err := ops.RelocateLoom(runner, ops.LoomRelocateOptions{
 		Root:        root,
 		URL:         url,
@@ -769,6 +796,9 @@ func runRepoRelocate(action grammar.Action, lang string, p *ui.Printer, policy u
 	if code, blocked := pendingWrite(root, lang, p); blocked {
 		return code
 	}
+	if err := preflightWritable(cliManifestPath(root)); err != nil {
+		return fail(p, lang, err)
+	}
 	result, err := ops.RelocateRepo(runner, ops.RepoRelocateOptions{
 		Root: root, Name: name, URL: url, URLPolicy: policy,
 	})
@@ -799,6 +829,9 @@ func runProjectBuiltins(action grammar.Action, lang string, p *ui.Printer, polic
 	if hasDisable || hasEnable {
 		if code, blocked := pendingWrite(root, lang, p); blocked {
 			return code
+		}
+		if err := preflightWritable(cliStatePath(root)); err != nil {
+			return fail(p, lang, err)
 		}
 		name := disable
 		if hasEnable {
@@ -926,6 +959,10 @@ func runProjectMigrate(action grammar.Action, lang string, p *ui.Printer, policy
 
 	if result.UpToDate {
 		p.OK(i18n.T(lang, "cli.project.migrate.up_to_date", nil))
+		writeWarnings(p, lang, result.PushWarnings)
+		if result.LoomUnpublished {
+			p.Info(i18n.T(lang, "cli.project.migrate.push", nil))
+		}
 		return 0
 	}
 	if dryRun {
@@ -1014,6 +1051,9 @@ func runKnowledgeSettle(action grammar.Action, lang string, p *ui.Printer) int {
 	if code, blocked := pendingWrite(root, lang, p); blocked {
 		return code
 	}
+	if err := preflightWritable(cliLedgerPath(root)); err != nil {
+		return fail(p, lang, err)
+	}
 	settledPath, count, err := ops.SettleImport(root, path, all)
 	if err != nil {
 		return fail(p, lang, err)
@@ -1071,6 +1111,9 @@ func runKnowledgeAssign(action grammar.Action, lang string, p *ui.Printer, polic
 	}
 	if code, blocked := pendingWrite(root, lang, p); blocked {
 		return code
+	}
+	if err := preflightWritable(cliManifestPath(root), cliStatePath(root)); err != nil {
+		return fail(p, lang, err)
 	}
 	result, err := ops.AssignKnowledge(runner, root, repo, to, policy)
 	if err != nil {
@@ -1187,6 +1230,9 @@ func runSkillToggle(action grammar.Action, enable bool, lang string, p *ui.Print
 	if code, blocked := pendingWrite(root, lang, p); blocked {
 		return code
 	}
+	if err := preflightWritable(cliKnowledgePath(root, version), cliStatePath(root)); err != nil {
+		return fail(p, lang, err)
+	}
 	result, err := ops.SetSkillSelection(runner, root, version, id, enable, policy)
 	if err != nil {
 		return fail(p, lang, err)
@@ -1216,6 +1262,11 @@ func runSkillSegregate(action grammar.Action, lang string, p *ui.Printer, policy
 	}
 	if code, blocked := pendingWrite(root, lang, p); blocked {
 		return code
+	}
+	if !dryRun {
+		if err := preflightWritable(cliKnowledgePath(root, "main"), cliStatePath(root)); err != nil {
+			return fail(p, lang, err)
+		}
 	}
 	result, err := ops.SegregateSkills(runner, root, dryRun, policy)
 	if err != nil {
@@ -1280,6 +1331,20 @@ func runKnowledgeImport(action grammar.Action, lang string, p *ui.Printer, polic
 	}
 	if code, blocked := pendingWrite(root, lang, p); blocked {
 		return code
+	}
+	if action.Mod("dry-run") != "true" {
+		into := action.Mod("into")
+		if into == "" {
+			into = "main"
+		}
+		if err := preflightWritable(
+			cliStatePath(root),
+			cliManifestPath(root),
+			cliKnowledgePath(root, into),
+			cliLedgerPath(root),
+		); err != nil {
+			return fail(p, lang, err)
+		}
 	}
 	interactive := stdinIsTerminal()
 	opts := ops.ImportOptions{
@@ -1377,6 +1442,13 @@ func runSkillAdd(action grammar.Action, lang string, p *ui.Printer, policy urlno
 	if code, blocked := pendingWrite(root, lang, p); blocked {
 		return code
 	}
+	if err := preflightWritable(
+		cliStatePath(root),
+		cliManifestPath(root),
+		cliKnowledgePath(root, action.Mod("knowledge")),
+	); err != nil {
+		return fail(p, lang, err)
+	}
 	from := action.Mod("from")
 	interactive := stdinIsTerminal()
 	stop := progress(p, lang, "cli.progress.clone", interactive)
@@ -1412,6 +1484,9 @@ func runSkillUpdate(action grammar.Action, lang string, p *ui.Printer, policy ur
 	}
 	if code, blocked := pendingWrite(root, lang, p); blocked {
 		return code
+	}
+	if err := preflightWritable(cliStatePath(root), cliManifestPath(root)); err != nil {
+		return fail(p, lang, err)
 	}
 	interactive := stdinIsTerminal()
 	stop := progress(p, lang, "cli.progress.clone", interactive)
@@ -1499,6 +1574,9 @@ func runSkillRemove(action grammar.Action, lang string, p *ui.Printer, policy ur
 	if code, blocked := pendingWrite(root, lang, p); blocked {
 		return code
 	}
+	if err := preflightWritable(cliStatePath(root), cliManifestPath(root)); err != nil {
+		return fail(p, lang, err)
+	}
 	result, err := ops.RemoveSkill(runner, root, id, policy)
 	if err != nil {
 		return fail(p, lang, err)
@@ -1522,6 +1600,9 @@ func runRepoAdd(action grammar.Action, lang string, p *ui.Printer, policy urlnor
 	}
 	if code, blocked := pendingWrite(root, lang, p); blocked {
 		return code
+	}
+	if err := preflightWritable(cliManifestPath(root)); err != nil {
+		return fail(p, lang, err)
 	}
 
 	interactive := stdinIsTerminal()
@@ -1598,6 +1679,9 @@ func runRepoRemove(action grammar.Action, lang string, p *ui.Printer, policy url
 	if code, blocked := pendingWrite(root, lang, p); blocked {
 		return code
 	}
+	if err := preflightWritable(cliManifestPath(root)); err != nil {
+		return fail(p, lang, err)
+	}
 
 	result, err := ops.RemoveRepo(runner, ops.RepoOptions{
 		Root:        root,
@@ -1648,6 +1732,7 @@ func runProjectJoin(action grammar.Action, lang string, p *ui.Printer, policy ur
 		URL:         url,
 		Dir:         dir,
 		From:        action.Mod("from"),
+		Transport:   action.Mod("transport"),
 		Interactive: interactive,
 		Version:     version.Version,
 		URLPolicy:   policy,
@@ -1661,11 +1746,12 @@ func runProjectJoin(action grammar.Action, lang string, p *ui.Printer, policy ur
 	}
 
 	p.Info(i18n.T(lang, "cli.project.join.done", map[string]string{"path": result.Root}))
+	writeWarnings(p, lang, result.Warnings)
 	return reportFetched(lang, result.Repos, p)
 }
 
 // runRepoFetch clones the manifest repositories whose folder is missing.
-func runRepoFetch(lang string, p *ui.Printer, policy urlnorm.Policy) int {
+func runRepoFetch(action grammar.Action, lang string, p *ui.Printer, policy urlnorm.Policy) int {
 	runner, root, err := openProject()
 	if err != nil {
 		return fail(p, lang, err)
@@ -1676,8 +1762,9 @@ func runRepoFetch(lang string, p *ui.Printer, policy urlnorm.Policy) int {
 
 	interactive := stdinIsTerminal()
 	stop := progress(p, lang, "cli.progress.fetch", interactive)
-	results, err := ops.FetchRepos(runner, ops.RepoOptions{
+	results, warnings, err := ops.FetchRepos(runner, ops.RepoOptions{
 		Root:        root,
+		Transport:   action.Mod("transport"),
 		Interactive: interactive,
 		URLPolicy:   policy,
 	})
@@ -1685,6 +1772,7 @@ func runRepoFetch(lang string, p *ui.Printer, policy urlnorm.Policy) int {
 	if err != nil {
 		return fail(p, lang, err)
 	}
+	writeWarnings(p, lang, warnings)
 	if len(results) == 0 {
 		p.Info(i18n.T(lang, "cli.repo.fetch.none", nil))
 		return 0
@@ -1760,6 +1848,9 @@ func runAgentAdd(action grammar.Action, lang string, p *ui.Printer, policy urlno
 	if code, blocked := pendingWrite(root, lang, p); blocked {
 		return code
 	}
+	if err := preflightWritable(cliStatePath(root)); err != nil {
+		return fail(p, lang, err)
+	}
 	interactive := stdinIsTerminal()
 	stop := progress(p, lang, "cli.progress.fetch", interactive)
 	result, err := ops.AddAgent(runner, ops.AgentAddOptions{
@@ -1812,6 +1903,9 @@ func runAgentRemove(action grammar.Action, lang string, p *ui.Printer) int {
 	}
 	if code, blocked := pendingWrite(root, lang, p); blocked {
 		return code
+	}
+	if err := preflightWritable(cliStatePath(root)); err != nil {
+		return fail(p, lang, err)
 	}
 	result, err := ops.RemoveAgent(runner, root, name)
 	if err != nil {
@@ -1975,6 +2069,10 @@ func writeMaterializeWarnings(p *ui.Printer, lang string, warnings []materialize
 			p.Warn(i18n.T(lang, "warn.mcp.option_unsupported", warning.Params))
 		case ops.WMCPArgsRef:
 			p.Warn(i18n.T(lang, "warn.mcp.args_ref", warning.Params))
+		case ops.WMCPPlaceholder:
+			p.Warn(i18n.T(lang, "warn.mcp.placeholder", warning.Params))
+		case ops.WMCPSecret:
+			p.Warn(i18n.T(lang, "warn.mcp.secret", warning.Params))
 		case ops.WarningConfigWrite:
 			p.Warn(i18n.T(lang, "warn.config.write_failed", warning.Params))
 		}
@@ -2003,6 +2101,17 @@ func openProject() (gitx.Runner, string, error) {
 // credentials. It is a variable so tests can force the non-interactive path.
 var stdinIsTerminal = terminalStdin
 
+// stdoutIsTerminal reports whether the output stream is a real terminal. It is
+// a variable so tests can force or reject the --reveal path.
+var stdoutIsTerminal = func(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	return ok && console.IsTerminal(f)
+}
+
+// commandLine returns the raw Windows command line. Tests replace it; other
+// systems have no raw command line.
+var commandLine = console.CommandLine
+
 // stdinReader is the input used for interactive confirmations. Tests replace
 // it; production reads the process stdin.
 var stdinReader io.Reader = os.Stdin
@@ -2012,8 +2121,56 @@ var stdinReader io.Reader = os.Stdin
 var doctorProbe func(driver.Probe) (string, error)
 
 func terminalStdin() bool {
-	info, err := os.Stdin.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice != 0
+	return console.IsTerminal(os.Stdin)
+}
+
+// unclosedQuote rejects a loom :push message started with an unclosed quote in
+// cmd.exe, before returning the grammar error it produces. It never applies to
+// help or to other commands.
+func unclosedQuote(args []string, inv grammar.Invocation) error {
+	if inv.Global.Help || hasHelpToken(args) || !isLoomPush(args) {
+		return nil
+	}
+	line, ok := commandLine()
+	if !ok || !console.UnclosedQuote(line) {
+		return nil
+	}
+	return failure.New(failure.CodeCLIUnclosedQuote, "error.cli.unclosed_quote", nil)
+}
+
+// hasHelpToken reports whether args contain any spelling of the help flag.
+func hasHelpToken(args []string) bool {
+	for _, arg := range args {
+		if grammar.IsHelpToken(arg) {
+			return true
+		}
+	}
+	return false
+}
+
+// isLoomPush reports whether args invoke loom :push, ignoring global flags.
+func isLoomPush(args []string) bool {
+	i := 0
+	for i < len(args) {
+		arg := args[i]
+		switch {
+		case arg == "--lang":
+			i += 2
+			continue
+		case strings.HasPrefix(arg, "--lang="), arg == "--json", arg == "--colorfull",
+			arg == "--offcolor", arg == "--version", grammar.IsHelpToken(arg):
+			i++
+			continue
+		case strings.HasPrefix(arg, "-") || strings.HasPrefix(arg, "/"):
+			i++
+			continue
+		}
+		break
+	}
+	if i+1 >= len(args) || args[i] != "loom" {
+		return false
+	}
+	return args[i+1] == ":push"
 }
 
 // writeWarnings prints non-blocking notices to stderr.
@@ -2037,6 +2194,8 @@ func writeWarnings(p *ui.Printer, lang string, warnings []ops.Warning) {
 			p.Warn(i18n.T(lang, "warn.public_repo_private_loom", nil))
 		case ops.WarningRelocateMissingClone:
 			p.Warn(i18n.T(lang, "warn.relocate.missing_clone", warning.Params))
+		case ops.WarningTransportUnchanged:
+			p.Warn(i18n.T(lang, "warn.transport.unchanged", warning.Params))
 		}
 	}
 }
@@ -2142,6 +2301,9 @@ func fail(p *ui.Printer, lang string, err error) int {
 	if !errors.As(err, &ferr) {
 		return 1
 	}
+	if ferr.Code == failure.CodeFormatNewer {
+		formaterr.Drain()
+	}
 	return exitCode(ferr)
 }
 
@@ -2195,11 +2357,13 @@ func exitCode(err *failure.Error) int {
 		failure.CodeCLIMultipleActions,
 		failure.CodeCLIDuplicateFlag,
 		failure.CodeCLIInvalidValue,
+		failure.CodeCLIUnclosedQuote,
 		failure.CodeCLIFlagConflict,
 		failure.CodeCLIHelpTrailing,
 		failure.CodeConfigInvalidLang,
 		failure.CodeProjectInvalidName,
-		failure.CodeRepoInvalidName:
+		failure.CodeRepoInvalidName,
+		failure.CodeMCPReveal:
 		return 2
 	default:
 		return 1

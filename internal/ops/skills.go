@@ -95,6 +95,17 @@ func AddSkill(r gitx.Runner, opts SkillAddOptions) (SkillAddResult, error) {
 	if err != nil {
 		return SkillAddResult{}, err
 	}
+	version := opts.Knowledge
+	if version == "" {
+		version = loompath.Main
+	}
+	if err := store.EnsureWritable(
+		manifestFilePath(loom),
+		loompath.File(loom, version, "knowledge.json"),
+		stateFilePath(root),
+	); err != nil {
+		return SkillAddResult{}, err
+	}
 	from := opts.From
 	if from == "" {
 		from = "git"
@@ -210,10 +221,6 @@ func AddSkill(r gitx.Runner, opts SkillAddOptions) (SkillAddResult, error) {
 	if err := manifest.ValidateWith(opts.URLPolicy); err != nil {
 		return SkillAddResult{}, err
 	}
-	version := opts.Knowledge
-	if version == "" {
-		version = loompath.Main
-	}
 	if err := checkKnowledgeExists(loom, version); err != nil {
 		return SkillAddResult{}, knowledgeUnknown(version, "")
 	}
@@ -289,6 +296,9 @@ func UpdateSkill(r gitx.Runner, opts SkillUpdateOptions) (SkillUpdateResult, err
 	if !ok {
 		return SkillUpdateResult{}, failure.New(failure.CodeSkillMissing, "error.skill.missing",
 			map[string]string{"skill": opts.ID})
+	}
+	if err := store.EnsureWritable(manifestFilePath(loom), stateFilePath(root)); err != nil {
+		return SkillUpdateResult{}, err
 	}
 
 	result := SkillUpdateResult{ID: opts.ID, OldCommit: entry.Commit, Source: entry.URL}
@@ -522,6 +532,51 @@ func RemoveSkill(r gitx.Runner, root, id string, policy urlnorm.Policy) (SkillRe
 	if err != nil {
 		return SkillRemoveResult{}, err
 	}
+	names, err := knowledgeListDir(loom)
+	if err != nil {
+		return SkillRemoveResult{}, err
+	}
+	type knowledgeUpdate struct {
+		name  string
+		value format.Knowledge
+	}
+	var updates []knowledgeUpdate
+	for _, name := range names {
+		knowledge, err := readKnowledge(loom, name)
+		if err != nil {
+			return SkillRemoveResult{}, err
+		}
+		if selectsAll(knowledge.Skills) {
+			continue
+		}
+		kept := knowledge.Skills[:0]
+		changed := false
+		for _, selected := range knowledge.Skills {
+			if selected == id {
+				changed = true
+				continue
+			}
+			kept = append(kept, selected)
+		}
+		if !changed {
+			continue
+		}
+		knowledge.Skills = kept
+		knowledge.Format = format.SupportedKnowledgeFormat
+		if err := knowledge.Validate(); err != nil {
+			return SkillRemoveResult{}, err
+		}
+		updates = append(updates, knowledgeUpdate{name: name, value: knowledge})
+	}
+
+	paths := []string{stateFilePath(root), manifestFilePath(loom)}
+	for _, update := range updates {
+		paths = append(paths, loompath.File(loom, update.name, "knowledge.json"))
+	}
+	if err := store.EnsureWritable(paths...); err != nil {
+		return SkillRemoveResult{ID: id}, err
+	}
+
 	m := materialize.New(root, loom, r)
 	warnings, err := m.UndoSkill(id, &st)
 	if err != nil {
@@ -547,36 +602,8 @@ func RemoveSkill(r gitx.Runner, root, id string, policy urlnorm.Policy) (SkillRe
 	if err := store.WriteJSON(filepath.Join(loom, "loom.json"), manifest); err != nil {
 		return SkillRemoveResult{ID: id, Warnings: warnings}, err
 	}
-	names, err := knowledgeListDir(loom)
-	if err != nil {
-		return SkillRemoveResult{ID: id, Warnings: warnings}, err
-	}
-	for _, name := range names {
-		knowledge, err := readKnowledge(loom, name)
-		if err != nil {
-			return SkillRemoveResult{ID: id, Warnings: warnings}, err
-		}
-		if selectsAll(knowledge.Skills) {
-			continue
-		}
-		kept := knowledge.Skills[:0]
-		changed := false
-		for _, selected := range knowledge.Skills {
-			if selected == id {
-				changed = true
-				continue
-			}
-			kept = append(kept, selected)
-		}
-		if !changed {
-			continue
-		}
-		knowledge.Skills = kept
-		knowledge.Format = format.SupportedKnowledgeFormat
-		if err := knowledge.Validate(); err != nil {
-			return SkillRemoveResult{ID: id, Warnings: warnings}, err
-		}
-		if err := store.WriteJSON(loompath.File(loom, name, "knowledge.json"), knowledge); err != nil {
+	for _, update := range updates {
+		if err := store.WriteJSON(loompath.File(loom, update.name, "knowledge.json"), update.value); err != nil {
 			return SkillRemoveResult{ID: id, Warnings: warnings}, err
 		}
 	}

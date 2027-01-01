@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -684,6 +683,17 @@ func TestPendingPullErrorWhenPointerIsCurrentAndLoomPending(t *testing.T) {
 	}
 }
 
+// lsRemoteHead returns the sha of refs/heads/main on the given remote URL.
+func lsRemoteHead(t *testing.T, r gitx.Runner, remoteURL string) string {
+	t.Helper()
+	out := runGit(t, r, "", "ls-remote", remoteURL, "refs/heads/main")
+	fields := strings.Fields(out)
+	if len(fields) == 0 {
+		t.Fatalf("ls-remote %s returned %q", remoteURL, out)
+	}
+	return fields[0]
+}
+
 func TestPointerRemoteCurrentBlocksMigrate(t *testing.T) {
 	skipShort(t)
 	project := buildHistoricalProject(t, "1.7.0")
@@ -700,11 +710,7 @@ func TestPointerRemoteCurrentBlocksMigrate(t *testing.T) {
 	before := snapshotTree(t, project.root, project.configPath, project.configPath+".bak")
 	loomHead := runGit(t, project.r, filepath.Join(project.root, "loom"), "rev-parse", "HEAD")
 	repoHead := runGit(t, project.r, project.clone, "rev-parse", "HEAD")
-	parsed, err := url.Parse(project.repoURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	remoteHead := runGit(t, project.r, filepath.FromSlash(parsed.Path), "rev-parse", "main")
+	remoteHead := lsRemoteHead(t, project.r, project.repoURL)
 
 	t.Chdir(project.root)
 	stdout, stderr, code := project.run("--json", "project", ":migrate", "--dry-run")
@@ -747,7 +753,7 @@ func TestPointerRemoteCurrentBlocksMigrate(t *testing.T) {
 	if got := runGit(t, project.r, project.clone, "rev-parse", "HEAD"); got != repoHead {
 		t.Errorf("repo HEAD moved %s -> %s", repoHead, got)
 	}
-	if got := runGit(t, project.r, filepath.FromSlash(parsed.Path), "rev-parse", "main"); got != remoteHead {
+	if got := lsRemoteHead(t, project.r, project.repoURL); got != remoteHead {
 		t.Errorf("remote HEAD moved %s -> %s", remoteHead, got)
 	}
 	if !dirEmpty(t, filepath.Join(project.root, ".trama", "backup")) {

@@ -13,6 +13,7 @@ import (
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/knowledge"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/linkfs"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/materialize"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/store"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/urlnorm"
 )
 
@@ -73,6 +74,9 @@ type ProjectStatus struct {
 func LinkProject(r gitx.Runner, opts ProjectLinkOptions) (ProjectLinkResult, error) {
 	root, err := absoluteRoot(opts.Root)
 	if err != nil {
+		return ProjectLinkResult{}, err
+	}
+	if err := store.EnsureWritable(stateFilePath(root)); err != nil {
 		return ProjectLinkResult{}, err
 	}
 	st, err := loadState(root)
@@ -303,6 +307,9 @@ func resolveAgentReposTolerant(root, repos string, policy urlnorm.Policy) ([]str
 func UnlinkProject(r gitx.Runner, root string) (ProjectUnlinkResult, error) {
 	dir, err := absoluteRoot(root)
 	if err != nil {
+		return ProjectUnlinkResult{}, err
+	}
+	if err := store.EnsureWritable(stateFilePath(dir)); err != nil {
 		return ProjectUnlinkResult{}, err
 	}
 	st, err := loadState(dir)

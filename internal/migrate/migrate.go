@@ -19,6 +19,7 @@ import (
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formatid"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/ledger"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/loompath"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/mcp"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/store"
 )
 
@@ -47,6 +48,7 @@ const (
 	UpToDate Status = iota
 	NeedsMigration
 	Newer
+	Unknown
 )
 
 // Registry holds the supported format and the migrations of each kind.
@@ -452,7 +454,10 @@ func (r *Registry) Pending(root, configPath string) ([]FileStatus, error) {
 				if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".json") {
 					continue
 				}
-				status, ok := r.pendingMCPFile(filepath.Join(dir, entry.Name()))
+				status, ok, err := r.pendingMCPFile(filepath.Join(dir, entry.Name()))
+				if err != nil {
+					return nil, err
+				}
 				if ok {
 					files = append(files, status)
 				}
@@ -520,32 +525,43 @@ func (r *Registry) pendingFile(kind, path string, required bool) (FileStatus, []
 	if !ok {
 		return FileStatus{}, nil, false, formaterr.Invalid(kind)
 	}
+	status := statusFor(header, supported)
+	if status == Unknown && kind != KindConfig {
+		formaterr.Note(path, header, supported)
+	}
 	return FileStatus{
 		Kind: kind, Path: path, Found: header, Supported: supported,
-		Status: statusFor(header, supported),
+		Status: status,
 	}, data, true, nil
 }
 
 // pendingMCPFile inspects one canonical MCP file. An unreadable file or one
 // without a valid format is omitted: it is damaged content, not a pending
 // migration. A newer format is still reported so the command stops.
-func (r *Registry) pendingMCPFile(path string) (FileStatus, bool) {
+func (r *Registry) pendingMCPFile(path string) (FileStatus, bool, error) {
 	data, err := store.ReadRaw(path)
 	if err != nil {
-		return FileStatus{}, false
+		return FileStatus{}, false, nil
 	}
 	header, err := parseHeader(data)
 	if err != nil || header.IsZero() {
-		return FileStatus{}, false
+		return FileStatus{}, false, nil
 	}
 	supported, ok := r.supported[KindMCP]
 	if !ok {
-		return FileStatus{}, false
+		return FileStatus{}, false, nil
+	}
+	status := statusFor(header, supported)
+	if status == Unknown {
+		if _, err := mcp.Parse(data); err != nil {
+			return FileStatus{}, false, formaterr.Newer(path, header, supported)
+		}
+		formaterr.Note(path, header, supported)
 	}
 	return FileStatus{
 		Kind: KindMCP, Path: path, Found: header, Supported: supported,
-		Status: statusFor(header, supported),
-	}, true
+		Status: status,
+	}, true, nil
 }
 
 // EnsureNoPending refuses a write command when a project file needs a
@@ -599,10 +615,10 @@ func parseHeader(data []byte) (formatid.ID, error) {
 	return header.Format, nil
 }
 
-// statusFor compares found with supported; an unknown family is newer.
+// statusFor compares found with supported; an unknown family is unknown.
 func statusFor(found, supported formatid.ID) Status {
 	if !formatid.KnownFamily(found.Family) {
-		return Newer
+		return Unknown
 	}
 	switch cmp := formatid.Compare(found, supported); {
 	case cmp > 0:

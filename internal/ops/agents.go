@@ -59,6 +59,9 @@ func AddAgent(r gitx.Runner, opts AgentAddOptions) (AgentAddResult, error) {
 	if err != nil {
 		return AgentAddResult{}, err
 	}
+	if err := store.EnsureWritable(stateFilePath(root)); err != nil {
+		return AgentAddResult{}, err
+	}
 	st, err := loadState(root)
 	if err != nil {
 		return AgentAddResult{}, err
@@ -90,11 +93,11 @@ func AddAgent(r gitx.Runner, opts AgentAddOptions) (AgentAddResult, error) {
 	if err != nil {
 		return AgentAddResult{}, err
 	}
-	if err := ensureClones(r, root, names, opts.Missing, opts.Interactive, opts.Confirm, opts.URLPolicy); err != nil {
-		return AgentAddResult{}, err
-	}
 	manifest, err := readLoom(filepath.Join(root, "loom"), opts.URLPolicy)
 	if err != nil {
+		return AgentAddResult{}, err
+	}
+	if err := ensureClones(r, root, names, opts.Missing, opts.Interactive, opts.Confirm, opts.URLPolicy); err != nil {
 		return AgentAddResult{}, err
 	}
 	agents := []mcpAgent{{Name: opts.Name, Mode: mode, Repos: names}}
@@ -152,6 +155,9 @@ func AddAgent(r gitx.Runner, opts AgentAddOptions) (AgentAddResult, error) {
 func RemoveAgent(r gitx.Runner, root, name string) (AgentRemoveResult, error) {
 	dir, err := absoluteRoot(root)
 	if err != nil {
+		return AgentRemoveResult{}, err
+	}
+	if err := store.EnsureWritable(stateFilePath(dir)); err != nil {
 		return AgentRemoveResult{}, err
 	}
 	st, err := loadState(dir)
@@ -284,7 +290,7 @@ func saveState(root string, st format.State) error {
 	if err := st.Validate(); err != nil {
 		return err
 	}
-	return store.WriteJSON(filepath.Join(root, ".trama", "state.json"), st)
+	return store.WriteJSON(stateFilePath(root), st)
 }
 
 func loadKnowledge(root string) (format.Knowledge, error) {

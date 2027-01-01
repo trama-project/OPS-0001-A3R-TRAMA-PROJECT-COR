@@ -77,7 +77,11 @@ func CheckRepos(r gitx.Runner, opts RepoCheckOptions) (RepoCheckResult, error) {
 			continue
 		}
 
-		status.State, status.Loom = checkRepoPointer(r, dir, repo, normalizedLoom, opts)
+		state, loom, err := checkRepoPointer(r, dir, repo, normalizedLoom, opts)
+		if err != nil {
+			return RepoCheckResult{}, err
+		}
+		status.State, status.Loom = state, loom
 		if status.State != CheckOK && status.State != CheckNoClone {
 			result.OK = false
 		}
@@ -88,32 +92,38 @@ func CheckRepos(r gitx.Runner, opts RepoCheckOptions) (RepoCheckResult, error) {
 
 // checkRepoPointer fetches the manifest branch from the manifest URL into
 // FETCH_HEAD and reads the pointer from there, leaving the worktree alone.
-func checkRepoPointer(r gitx.Runner, dir string, repo format.Repo, normalizedLoom string, opts RepoCheckOptions) (string, string) {
+func checkRepoPointer(r gitx.Runner, dir string, repo format.Repo, normalizedLoom string, opts RepoCheckOptions) (string, string, error) {
 	ctx := context.Background()
 	if _, err := r.Run(ctx, dir, gitx.Opts{Network: true, Interactive: opts.Interactive},
 		"fetch", "--", repo.URL, repo.Branch); err != nil {
-		return CheckUnreachable, ""
+		return CheckUnreachable, "", nil
 	}
 
 	const pointerFile = ".trama-loomref.json"
 	if _, err := r.Run(ctx, dir, gitx.Opts{}, "cat-file", "-e", "FETCH_HEAD:"+pointerFile); err != nil {
-		return CheckMissing, ""
+		return CheckMissing, "", nil
 	}
 	res, err := r.Run(ctx, dir, gitx.Opts{}, "show", "FETCH_HEAD:"+pointerFile)
 	if err != nil {
-		return CheckInvalid, ""
+		return CheckInvalid, "", nil
 	}
 
 	var pointer format.Pointer
-	if err := store.DecodeFormatted([]byte(res.Stdout), pointerFile, format.SupportedPointerFormat, &pointer); err != nil {
-		return CheckInvalid, ""
+	if err := store.DecodeFormatted([]byte(res.Stdout), filepath.Join(dir, pointerFile), format.SupportedPointerFormat, &pointer); err != nil {
+		if isFamilyUnknown(err) {
+			return "", "", err
+		}
+		return CheckInvalid, "", nil
 	}
 	if err := pointer.ValidateWith(opts.URLPolicy); err != nil {
-		return CheckInvalid, ""
+		if isFamilyUnknown(err) {
+			return "", "", err
+		}
+		return CheckInvalid, "", nil
 	}
 	normalized, err := urlnorm.NormalizeWith(pointer.Loom, opts.URLPolicy)
 	if err != nil || normalized != normalizedLoom {
-		return CheckForeign, pointer.Loom
+		return CheckForeign, pointer.Loom, nil
 	}
-	return CheckOK, ""
+	return CheckOK, "", nil
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/loompath"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/store"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/urlnorm"
 )
 
@@ -62,6 +63,9 @@ func ListBuiltins(root string) ([]BuiltinStatus, error) {
 func SetBuiltinEnabled(r gitx.Runner, root, name string, enable bool, policy urlnorm.Policy) (BuiltinStatus, ProjectLinkResult, error) {
 	dir, err := absoluteRoot(root)
 	if err != nil {
+		return BuiltinStatus{}, ProjectLinkResult{}, err
+	}
+	if err := store.EnsureWritable(stateFilePath(dir)); err != nil {
 		return BuiltinStatus{}, ProjectLinkResult{}, err
 	}
 	commands, err := builtin.List()

@@ -14,12 +14,35 @@
 - **Rutas con espacios**: soportadas; los imports de Claude escapan los espacios
   con `\ `.
 - **Credenciales de git**: Trama nunca las guarda. Los comandos de red heredan la
-  terminal cuando stdin es una terminal; si no, git usa
+  terminal cuando stdin es un terminal real; una tubería, un archivo redirigido,
+  `< /dev/null` (Linux) o `< NUL` (Windows) no lo son, y git usa
   `GIT_TERMINAL_PROMPT=0`.
+- **Elegir SSH o HTTPS al unirse**: `project :join` y `repo :fetch` aceptan
+  `--transport ssh|https` para los clones nuevos; no se recuerda nada y sin la
+  opción cada URL se clona tal cual. Con `--transport ssh`,
+  `https://host[:443]/ruta` pasa a `git@host:ruta`; con `--transport https`,
+  `git@host:ruta`, `ssh://git@host[:22]/ruta` y `ssh://host[:22]/ruta` pasan a
+  `https://host/ruta`; el host y la ruta se conservan como están escritos,
+  incluido `.git`. Una URL que ya está en el transporte pedido se usa tal cual
+  sin aviso. No se convierten puertos distintos del estándar, otro usuario SSH,
+  hosts IPv6, rutas que empiezan por `~` (o por `/` en `git@host:ruta`), rutas
+  con `%`, `?`, `#` o `\`, ni otros esquemas: se clonan tal cual con aviso
+  `W_TRANSPORT_UNCHANGED`. Azure DevOps y los hosts cuya ruta SSH difiere de la
+  HTTPS no están soportados. La URL convertida solo va a `git clone` y a su
+  `origin`; `loom.json`, los punteros y `state.json` conservan la URL original,
+  y un `repo :add` posterior escribe en el puntero la URL del `origin` del loom
+  de ese miembro, como hoy. `pushInsteadOf` es seguro (con `--transport https`
+  el clon va por HTTPS y los push salen por la regla; con `--transport ssh`
+  todo va por SSH); `url.insteadOf` reescribe incluso la forma elegida y, como
+  los alias de host SSH, no se recomienda.
 - **Remoto adelantado**: `loom :push` responde `E_LOOM_BEHIND`; ejecuta
   `loom :pull` antes.
 - **Loom sucio**: `loom :pull` responde `E_LOOM_DIRTY`; comitea con
-  `loom :push` o descarta los cambios a mano.
+  `loom :push` o descarta los cambios a mano. `project :migrate` (también
+  `--dry-run`) solo exige un loom limpio, y solo comprueba que no está atrasado
+  respecto a `origin`, cuando hay un archivo bajo `loom/` pendiente; con solo
+  estado, punteros o la configuración global pendientes los migra sin revisar
+  el loom.
 - **Archivo de agente sin actualizar**: nunca se sobrescribe un destino
   versionado o ajeno (`W_TARGET_TRACKED`/`W_TARGET_EXISTS`); una copia editada
   se conserva (`W_LOCAL_EDIT`). Revisa `project :doctor`.
@@ -32,16 +55,43 @@
   erróneo en un campo conocido, clave de override no permitida u `oauth` con un
   campo desconocido o de tipo erróneo—
   con `E_FORMAT_INVALID` nombrando la ruta y sin mostrar valores, para no
-  publicar secretos sin revisar; un `format` más nuevo sigue pidiendo una Trama
-  actualizada (`E_FORMAT_NEWER`). `project :migrate` (también `--dry-run`) avisa
+  publicar secretos sin revisar; un `format` más nuevo de una familia conocida
+  sigue pidiendo una Trama actualizada (`E_FORMAT_NEWER`), mientras que un
+  archivo legible de familia desconocida avisa `W_FORMAT_FAMILY_UNKNOWN` y se
+  usa, y uno ilegible se detiene con `E_FORMAT_NEWER` sin contar como dañado (su
+  materialización se conserva). `project :migrate` (también `--dry-run`) avisa
   `W_MCP_ARGS_REF` si una definición pendiente tiene un `${` en `args` que no es
   `${NOMBRE}`; no muestra el argumento ni impide migrar, pero corrige esos
   argumentos antes de enlazar.
 - **La migración falla tras algunos commits**: `E_MIGRATE_FAILED` dice qué
   repositorios quedaron confirmados (`confirmed`) y qué punteros se restauraron
-  (`pending`), con la ruta del respaldo. Ejecuta `trama loom :push` y después
-  `trama project :migrate` otra vez. Un push fallido solo avisa `W_PUSH_FAILED`
-  con el nombre del repositorio y la migración continúa.
+  (`pending`), con la ruta del respaldo. Ejecuta `trama project :migrate` otra
+  vez; si no queda ningún archivo del loom pendiente, termina los punteros que
+  faltan sin exigir un loom limpio y deja el loom como estaba. Publica el loom
+  migrado con `trama loom :push` cuando quieras. Un push fallido solo avisa
+  `W_PUSH_FAILED` con el nombre del repositorio y la migración continúa;
+  repetir `project :migrate` ya al día reintenta los commits de puntero sin
+  publicar (nunca con `--dry-run`) y vuelve a avisar si sigue fallando u
+  omitido. Un commit de migración que ya está en una referencia remota no se
+  vuelve a avisar (`git log --format=%s HEAD --not --remotes`), tampoco en una
+  rama sin upstream.
+- **La migración al día recuerda publicar el loom**: en una ejecución al día,
+  `project :migrate` imprime el recordatorio de `trama loom :push` (y `--json`
+  pone `loom_unpublished: true`) cuando un archivo versionado de formato del
+  loom (`loom.json`, un `knowledge.json` de capa, un archivo MCP canónico o el
+  registro) está modificado con un `format` de trabajo posterior al de `HEAD`.
+  Tras `loom :push` desaparece; un cambio ajeno del loom o una modificación que
+  no sube el formato no lo activa. Un error de lectura se da por falso y nunca
+  detiene el comando.
+- **Familia de formato desconocida en un proyecto**: un archivo legible de una
+  familia desconocida (por ejemplo `casimir-1`) avisa `W_FORMAT_FAMILY_UNKNOWN`
+  una vez por comando y familia, nombrando todos los archivos, y los comandos de
+  lectura, `project :link` cuando no escribe ese archivo, `project :status` y
+  `project :doctor` continúan. Un archivo ilegible, cualquier comando que fuera a
+  escribir o borrar uno de esos archivos, `project :migrate` (también
+  `--dry-run`) y `loom :push` se detienen con `E_FORMAT_NEWER` antes de cualquier
+  efecto. `cherenkov-2` sigue deteniendo todos los comandos. La configuración
+  global se sigue ignorando con su aviso propio y sin `W_FORMAT_FAMILY_UNKNOWN`.
 - **Los comandos se detienen con `E_MIGRATE_PENDING`**: el proyecto tiene
   archivos antiguos. Ejecuta `trama project :migrate`; `project :doctor` y
   `project :status` solo avisan, y `loom :pull`, `loom :push` (avisa),
@@ -58,8 +108,10 @@
 - **Migración de la config global**: `project :migrate` también migra la config
   con un `config.json.bak`; una config dañada, ausente o de familia desconocida
   se ignora, y un fallo de escritura solo avisa `W_CONFIG_WRITE_FAILED` sin
-  deshacer la migración del proyecto. Repetir `project :migrate` sobre un
-  proyecto migrado dice «al día» sin tocar ningún byte ni crear respaldo.
+  deshacer la migración del proyecto. Si solo está pendiente la config global
+  (o el estado, o los punteros), el loom puede estar sucio o atrasado y la
+  migración igualmente se ejecuta. Repetir `project :migrate` sobre un proyecto
+  migrado dice «al día» sin tocar ningún byte ni crear respaldo.
 - **Falta una variable de un MCP**: al materializar se avisa
   `W_MCP_VAR_MISSING` por cada variable referenciada sin definir de un servidor
   que llega a un agente activo (`project :link` y todo comando que reutilice el
@@ -82,6 +134,11 @@
   `trama agent :add <agente>` si no hay agente activo). `mcp :remove` sin
   terminal se niega; con `--json` cancela y no borra nada. `mcp :show` enmascara
   los secretos con `***`; un archivo dañado solo muestra su motivo.
+- **Revelar valores MCP**: `mcp :show --reveal` solo funciona en un terminal
+  real y nunca con `--json`; si no, falla con `E_MCP_REVEAL`. En Git
+  Bash/mintty la salida estándar es una tubería, así que usa PowerShell o
+  `cmd.exe`. Lo revelado queda en el historial de la consola; un agente que crea
+  su propio terminal puede pedirlo.
 - **Claude Code lee vacía una credencial remota**: `mcp :add` avisa
   `W_MCP_VAR_CLAUDE_EMPTY` (`name`, `var`) para `ANTHROPIC_API_KEY`,
   `ANTHROPIC_AUTH_TOKEN`, `AWS_BEARER_TOKEN_BEDROCK`, `HTTPS_PROXY` o

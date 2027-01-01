@@ -20,10 +20,202 @@ import (
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
 )
 
+// Transport values accepted by --transport.
+const (
+	TransportSSH   = "ssh"
+	TransportHTTPS = "https"
+)
+
 // Policy lists the exceptions that only tests use.
 type Policy struct {
 	// AllowFile accepts file:// URLs. Normalize still rejects them.
 	AllowFile bool
+}
+
+// ForTransport returns the URL to clone for the requested transport without
+// changing the repository it points to. An empty transport keeps raw as
+// written. The boolean is false when raw cannot be converted and must be
+// used as written. A URL already in the requested transport is returned as
+// written without warning, even with a non-default port or another user.
+func ForTransport(raw, transport string) (string, bool) {
+	if transport == "" {
+		return raw, true
+	}
+	if transport != TransportSSH && transport != TransportHTTPS {
+		return raw, false
+	}
+
+	current, ok := transportOf(raw)
+	if !ok {
+		return raw, false
+	}
+	if current == transport {
+		return raw, true
+	}
+
+	var candidate string
+	switch {
+	case current == TransportHTTPS && transport == TransportSSH:
+		host, path, ok := parseHTTPSTransport(raw)
+		if !ok {
+			return raw, false
+		}
+		candidate = "git@" + host + ":" + path
+	case current == TransportSSH && transport == TransportHTTPS:
+		host, path, ok := parseSSHTransport(raw)
+		if !ok {
+			return raw, false
+		}
+		candidate = "https://" + host + path
+	default:
+		return raw, false
+	}
+
+	if !sameNormalized(raw, candidate) {
+		return raw, false
+	}
+	return candidate, true
+}
+
+// transportOf identifies the transport of raw without normalizing it.
+func transportOf(raw string) (string, bool) {
+	if strings.HasPrefix(raw, "git@") {
+		return TransportSSH, true
+	}
+	sep := strings.Index(raw, "://")
+	if sep <= 0 {
+		return "", false
+	}
+	switch strings.ToLower(raw[:sep]) {
+	case "https":
+		return TransportHTTPS, true
+	case "ssh":
+		return TransportSSH, true
+	default:
+		return "", false
+	}
+}
+
+// parseHTTPSTransport extracts the host as written and the path without its
+// leading slash when an https URL can be converted to ssh.
+func parseHTTPSTransport(raw string) (string, string, bool) {
+	sep := strings.Index(raw, "://")
+	rest := raw[sep+3:]
+	slash := strings.IndexByte(rest, '/')
+	if slash <= 0 {
+		return "", "", false
+	}
+	authority := rest[:slash]
+	if authority == "" || strings.ContainsAny(authority, "@?#\\[]") {
+		return "", "", false
+	}
+
+	host := authority
+	if colon := strings.LastIndexByte(authority, ':'); colon >= 0 {
+		if strings.Count(authority, ":") != 1 {
+			return "", "", false
+		}
+		host = authority[:colon]
+		port := authority[colon+1:]
+		if host == "" || port != "443" {
+			return "", "", false
+		}
+	}
+	if host == "" || strings.Contains(host, ":") {
+		return "", "", false
+	}
+
+	rawPath := rest[slash:]
+	if strings.ContainsAny(rawPath, "%?#\\") {
+		return "", "", false
+	}
+	path := rawPath[1:]
+	if path == "" || strings.HasPrefix(path, "~") || strings.HasPrefix(path, "/") {
+		return "", "", false
+	}
+	return host, path, true
+}
+
+// parseSSHTransport extracts the host as written and a path starting with a
+// slash when an ssh or scp-like URL can be converted to https.
+func parseSSHTransport(raw string) (string, string, bool) {
+	if strings.HasPrefix(raw, "git@") {
+		rest := raw[4:]
+		colon := strings.IndexByte(rest, ':')
+		if colon <= 0 || colon == len(rest)-1 {
+			return "", "", false
+		}
+		host := rest[:colon]
+		path := rest[colon+1:]
+		if host == "" || strings.ContainsAny(host, ":@/[]") {
+			return "", "", false
+		}
+		if strings.HasPrefix(path, "/") || strings.HasPrefix(path, "~") || strings.ContainsAny(path, "%?#\\") {
+			return "", "", false
+		}
+		return host, "/" + path, true
+	}
+
+	sep := strings.Index(raw, "://")
+	rest := raw[sep+3:]
+	slash := strings.IndexByte(rest, '/')
+	if slash <= 0 {
+		return "", "", false
+	}
+	authority := rest[:slash]
+	path := rest[slash:]
+	if authority == "" || strings.ContainsAny(authority, "?#\\") {
+		return "", "", false
+	}
+	if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+		user := authority[:at]
+		if user != "git" {
+			return "", "", false
+		}
+		authority = authority[at+1:]
+	}
+	if authority == "" || strings.ContainsAny(authority, "[]") {
+		return "", "", false
+	}
+
+	host := authority
+	if strings.Contains(authority, ":") {
+		colon := strings.LastIndexByte(authority, ':')
+		if strings.Count(authority, ":") != 1 {
+			return "", "", false
+		}
+		host = authority[:colon]
+		port := authority[colon+1:]
+		if host == "" || port != "22" {
+			return "", "", false
+		}
+	}
+	if host == "" || strings.Contains(host, ":") {
+		return "", "", false
+	}
+
+	if strings.ContainsAny(path, "%?#\\") {
+		return "", "", false
+	}
+	restPath := path[1:]
+	if restPath == "" || strings.HasPrefix(restPath, "~") {
+		return "", "", false
+	}
+	return host, path, true
+}
+
+// sameNormalized reports whether raw and candidate normalize to the same
+// repository.
+func sameNormalized(raw, candidate string) bool {
+	in, err := NormalizeWith(raw, Policy{})
+	if err != nil {
+		return false
+	}
+	out, err := NormalizeWith(candidate, Policy{})
+	if err != nil {
+		return false
+	}
+	return in == out
 }
 
 // Normalize returns the canonical host/path form of raw.

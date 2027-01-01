@@ -319,38 +319,194 @@ func checkOverrideOAuthShape(raw json.RawMessage) error {
 }
 
 // HasLiteralSecret reports whether data looks like it carries a literal secret:
-// literal values in env or headers, URL credentials, sensitive arguments,
-// sensitive query or fragment parameters, or literal oauth override values.
-// It never prints a value.
+// literal values or keys in env or headers, URL credentials or tokens,
+// sensitive arguments or command text, sensitive query or fragment parameters,
+// and literal oauth or override values or keys. It never prints a value.
 func HasLiteralSecret(data []byte) bool {
 	var loose struct {
+		Command  string                     `json:"command"`
 		Env      map[string]string          `json:"env"`
 		Headers  map[string]string          `json:"headers"`
 		URL      string                     `json:"url"`
 		Args     []string                   `json:"args"`
 		OAuth    json.RawMessage            `json:"oauth"`
+		Claude   map[string]json.RawMessage `json:"claude"`
 		OpenCode map[string]json.RawMessage `json:"opencode"`
 	}
 	if err := json.Unmarshal(data, &loose); err != nil {
 		return false
 	}
 	for _, values := range []map[string]string{loose.Env, loose.Headers} {
-		for _, value := range values {
-			if !isNonSecretValue(value) {
+		for key, value := range values {
+			if valueHasLiteralSecret(key) || !isNonSecretValue(value) {
 				return true
 			}
 		}
 	}
-	if hasLiteralUserinfo(loose.URL) || queryHasSecret(loose.URL) {
+	if urlHasLiteralSecret(loose.URL) {
+		return true
+	}
+	if loose.Command != "" && textHasLiteralSecret(loose.Command) {
 		return true
 	}
 	if argsHaveSecret(loose.Args) {
 		return true
 	}
-	if oauthHasMetadataSecret(loose.OAuth) {
+	if oauthHasLiteralSecret(loose.OAuth) {
 		return true
 	}
-	return hasLiteralOverrideSecret(loose.OpenCode)
+	if overridesHaveLiteralSecret(loose.Claude) {
+		return true
+	}
+	return overridesHaveLiteralSecret(loose.OpenCode)
+}
+
+func urlHasLiteralSecret(raw string) bool {
+	if raw == "" {
+		return false
+	}
+	return hasLiteralUserinfo(raw) || queryHasSecret(raw) || containsSecretPattern(raw)
+}
+
+// textHasLiteralSecret applies every text secret detector used for arguments
+// and command strings: tokens, connection strings, JSON text, embedded flags
+// or assignments, headers, Bearer tokens and URL credentials or parameters.
+func textHasLiteralSecret(value string) bool {
+	if value == "" {
+		return false
+	}
+	if containsSecretPattern(value) {
+		return true
+	}
+	clean := stripURLsInText(value)
+	if containsConnectionPassword(clean) || containsSensitiveJSONLiteral(clean) {
+		return true
+	}
+	if textHasLiteralSecretFlagOrAssignment(clean) {
+		return true
+	}
+	if bearerLiteralInArg(clean) {
+		return true
+	}
+	if argHasHeaderSecret(value) || restHasHeaderSecret(clean) {
+		return true
+	}
+	if argURLHasSecret(value) || queryHasSecret(value) {
+		return true
+	}
+	return false
+}
+
+func stripURLsInText(text string) string {
+	var b strings.Builder
+	pos := 0
+	for pos < len(text) {
+		idx := strings.Index(text[pos:], "://")
+		if idx < 0 {
+			b.WriteString(text[pos:])
+			break
+		}
+		sep := pos + idx
+		start := sep
+		for start > 0 {
+			c := text[start-1]
+			if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.' {
+				start--
+				continue
+			}
+			break
+		}
+		if start == sep {
+			b.WriteString(text[pos : sep+3])
+			pos = sep + 3
+			continue
+		}
+		end := sep + 3
+		for end < len(text) && text[end] != ' ' && text[end] != '\t' && text[end] != '"' && text[end] != '\'' && text[end] != '\n' && text[end] != '\r' {
+			end++
+		}
+		b.WriteString(text[pos:start])
+		pos = end
+	}
+	return b.String()
+}
+
+func oauthHasLiteralSecret(raw json.RawMessage) bool {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return false
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &object); err != nil {
+		return false
+	}
+	for key, value := range object {
+		if valueHasLiteralSecret(key) {
+			return true
+		}
+		switch key {
+		case "authServerMetadataUrl", "auth_server_metadata_url":
+			var text string
+			if err := json.Unmarshal(value, &text); err != nil {
+				continue
+			}
+			if isRef(text) {
+				continue
+			}
+			if metadataURLHasSecret(text) || containsSecretPattern(text) {
+				return true
+			}
+		case "clientId", "scope":
+			var text string
+			if err := json.Unmarshal(value, &text); err != nil {
+				continue
+			}
+			if !isRef(text) && textHasLiteralSecret(text) {
+				return true
+			}
+		case "callbackPort":
+			// Numeric port; not a secret.
+		default:
+			if rawValueHasLiteralSecret(value) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func rawValueHasLiteralSecret(raw json.RawMessage) bool {
+	var value any
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return false
+	}
+	switch typed := value.(type) {
+	case string:
+		if isRef(typed) || isNonSecretValue(typed) {
+			return false
+		}
+		return textHasLiteralSecret(typed)
+	case []any:
+		for _, item := range typed {
+			if rawAnyHasLiteralSecret(item) {
+				return true
+			}
+		}
+	case map[string]any:
+		for key, item := range typed {
+			if valueHasLiteralSecret(key) || rawAnyHasLiteralSecret(item) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func rawAnyHasLiteralSecret(value any) bool {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return false
+	}
+	return rawValueHasLiteralSecret(data)
 }
 
 func oauthHasMetadataSecret(raw json.RawMessage) bool {
@@ -409,6 +565,27 @@ func validateMetadataURL(raw string, allowRefs bool) error {
 	return nil
 }
 
+func overridesHaveLiteralSecret(overrides map[string]json.RawMessage) bool {
+	if len(overrides) == 0 {
+		return false
+	}
+	for key, raw := range overrides {
+		if valueHasLiteralSecret(key) {
+			return true
+		}
+		if key == "oauth" {
+			if hasLiteralOverrideSecret(overrides) {
+				return true
+			}
+			continue
+		}
+		if rawValueHasLiteralSecret(raw) {
+			return true
+		}
+	}
+	return false
+}
+
 func hasLiteralOverrideSecret(overrides map[string]json.RawMessage) bool {
 	raw, ok := overrides["oauth"]
 	if !ok {
@@ -420,10 +597,16 @@ func hasLiteralOverrideSecret(overrides map[string]json.RawMessage) bool {
 	}
 	switch typed := value.(type) {
 	case string:
-		return !isRef(typed)
+		return !isRef(typed) && typed != "***"
 	case map[string]any:
 		for key, item := range typed {
+			if valueHasLiteralSecret(key) {
+				return true
+			}
 			if key == "scope" {
+				if text, ok := item.(string); ok && !isRef(text) && textHasLiteralSecret(text) {
+					return true
+				}
 				continue
 			}
 			if key == "authServerMetadataUrl" || key == "auth_server_metadata_url" {
@@ -431,13 +614,22 @@ func hasLiteralOverrideSecret(overrides map[string]json.RawMessage) bool {
 					if isRef(text) {
 						continue
 					}
-					if metadataURLHasSecret(text) {
+					if metadataURLHasSecret(text) || containsSecretPattern(text) {
 						return true
 					}
 					continue
 				}
 			}
-			if text, ok := item.(string); ok && !isRef(text) {
+			if text, ok := item.(string); ok && !isRef(text) && text != "***" {
+				return true
+			}
+			if _, ok := item.(float64); ok && key == "callbackPort" {
+				continue
+			}
+			if key == "callbackPort" || key == "callback_port" {
+				continue
+			}
+			if rawAnyHasLiteralSecret(item) {
 				return true
 			}
 		}
@@ -450,11 +642,12 @@ func hasLiteralUserinfo(raw string) bool {
 	if !has {
 		return false
 	}
+	isSafePart := func(value string) bool { return isRef(value) || value == "***" }
 	parts := strings.SplitN(userinfo, ":", 2)
 	if len(parts) == 1 {
-		return !isRef(parts[0])
+		return !isSafePart(parts[0])
 	}
-	return !isRef(parts[0]) || !isRef(parts[1])
+	return !isSafePart(parts[0]) || !isSafePart(parts[1])
 }
 
 // isSensitiveName splits by signs and camelCase and reports whether any word is
@@ -511,11 +704,18 @@ func isNonSecretValue(value string) bool {
 	if trimmed == "" {
 		return true
 	}
+	if trimmed == "***" {
+		return true
+	}
 	switch strings.ToLower(trimmed) {
 	case "true", "false", "none":
 		return true
 	}
 	if isRef(trimmed) || onlyRefs(trimmed) {
+		return true
+	}
+	if len(trimmed) >= 2 && (trimmed[0] == '"' || trimmed[0] == '\'') && trimmed[len(trimmed)-1] == trimmed[0] &&
+		onlyRefs(trimmed[1:len(trimmed)-1]) {
 		return true
 	}
 	if len(trimmed) >= 7 && strings.EqualFold(trimmed[:7], "bearer ") {
@@ -609,6 +809,10 @@ func paramsHaveSecret(params string) bool {
 
 func argsHaveSecret(args []string) bool {
 	for i, arg := range args {
+		kind, _ := classifyRiskyAssignment(arg)
+		if kind == riskyAssignmentPreserve {
+			continue
+		}
 		if argHasHeaderSecret(arg) {
 			return true
 		}
@@ -626,11 +830,11 @@ func argsHaveSecret(args []string) bool {
 			}
 		} else if body, cut := strings.CutPrefix(arg, "--"); cut {
 			if name, value, hasEq := strings.Cut(body, "="); hasEq {
-				if isSensitiveName(name) && !assignmentValueIsNonSecret(value) {
+				if isSensitiveFlagName(name) && !assignmentValueIsNonSecret(value) {
 					return true
 				}
-			} else if isSensitiveName(name) {
-				if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") && !isNonSecretValue(args[i+1]) {
+			} else if isSensitiveFlagName(name) {
+				if i+1 < len(args) && isFlagValueCandidate(args[i+1]) && !assignmentValueIsNonSecret(args[i+1]) {
 					return true
 				}
 			}
@@ -638,6 +842,9 @@ func argsHaveSecret(args []string) bool {
 			if isEnvLikeName(name) && isSensitiveName(name) && !assignmentValueIsNonSecret(value) {
 				return true
 			}
+		}
+		if textHasLiteralSecret(arg) {
+			return true
 		}
 		if argURLHasSecret(arg) {
 			return true
@@ -780,7 +987,7 @@ func argURLHasSecret(arg string) bool {
 			continue
 		}
 		sub := arg[start:]
-		if urlPasswordLiteral(sub) || queryHasSecret(sub) {
+		if urlPasswordLiteral(sub) || queryHasSecret(sub) || containsSecretPattern(sub) {
 			return true
 		}
 		pos = sep + 3

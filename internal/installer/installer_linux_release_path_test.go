@@ -300,14 +300,14 @@ func TestLinuxVersionPinsValidationAndResolution(t *testing.T) {
 		overrides map[string]string
 		want      string
 	}{
-		{"family cherenkov", map[string]string{"TRAMA_FAMILY": "cherenkov"}, "2.0.0"},
+		{"family cherenkov", map[string]string{"TRAMA_FAMILY": "cherenkov"}, "2.1.0"},
 		{"family legacy case insensitive", map[string]string{"TRAMA_FAMILY": "LeGaCy"}, "1.7.0"},
 		{"loom 2 any family", map[string]string{"TRAMA_FORMATS": "loom=2"}, "1.7.0"},
-		{"loom 1 any family", map[string]string{"TRAMA_FORMATS": "loom=1"}, "2.0.0"},
+		{"loom 1 any family", map[string]string{"TRAMA_FORMATS": "loom=1"}, "2.1.0"},
 		{"mcp 2", map[string]string{"TRAMA_FORMATS": "mcp=2"}, "1.7.0"},
 		{"legacy dash pin", map[string]string{"TRAMA_FORMATS": "loom=-2"}, "1.7.0"},
 		{"legacy named pin", map[string]string{"TRAMA_FORMATS": "loom=legacy-2"}, "1.7.0"},
-		{"cherenkov named pin", map[string]string{"TRAMA_FORMATS": "loom=cherenkov-1"}, "2.0.0"},
+		{"cherenkov named pin", map[string]string{"TRAMA_FORMATS": "loom=cherenkov-1"}, "2.1.0"},
 		{"family and format narrow", map[string]string{"TRAMA_FAMILY": "legacy", "TRAMA_FORMATS": "loom=1"}, "1.2.1"},
 		{"trailing comma ignored", map[string]string{"TRAMA_FORMATS": "loom=2,"}, "1.7.0"},
 		{"repeated same value allowed", map[string]string{"TRAMA_FORMATS": "loom=2,loom=2"}, "1.7.0"},
@@ -348,8 +348,8 @@ func TestLinuxVersionPinsValidationAndResolution(t *testing.T) {
 					t.Fatalf("install failed: %d\n%s", code, out)
 				}
 				urls := readCurlLog(t, env)
-				if len(urls) == 0 || !strings.Contains(urls[0], "/releases/download/v2.0.0/") {
-					t.Errorf("%s=1 urls = %v, want v2.0.0", kind, urls)
+				if len(urls) == 0 || !strings.Contains(urls[0], "/releases/download/v2.1.0/") {
+					t.Errorf("%s=1 urls = %v, want v2.1.0", kind, urls)
 				}
 			})
 		}

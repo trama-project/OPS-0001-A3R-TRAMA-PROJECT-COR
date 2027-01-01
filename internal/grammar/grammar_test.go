@@ -109,8 +109,8 @@ func TestBooleanModifiersAcceptThreeForms(t *testing.T) {
 			}
 		}
 	}
-	if found != 7 {
-		t.Errorf("found %d boolean modifiers, want 7", found)
+	if found != 10 {
+		t.Errorf("found %d boolean modifiers, want 10", found)
 	}
 }
 
