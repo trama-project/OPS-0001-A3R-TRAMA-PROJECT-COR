@@ -232,7 +232,7 @@ func buildKnowledgeIndex(root string, manifest format.Manifest) ([]byte, error) 
 // ensureLayerSupport refuses to write a layer into a manifest that still uses
 // format 1: a 1.x binary would read it as E_FORMAT_INVALID instead of newer.
 func ensureLayerSupport(manifest format.Manifest) error {
-	if manifest.Format < 2 {
+	if manifest.Format.Family == "" && manifest.Format.Version < 2 {
 		return failure.New(failure.CodeMigratePending, "error.knowledge.migrate", nil)
 	}
 	return nil
@@ -377,6 +377,7 @@ func AssignKnowledge(r gitx.Runner, root, repo, name string, policy urlnorm.Poli
 	if err := manifest.ValidateWith(policy); err != nil {
 		return AssignKnowledgeResult{}, err
 	}
+	manifest.Format = format.SupportedManifestFormat
 	if err := store.WriteJSON(filepath.Join(loom, "loom.json"), manifest); err != nil {
 		return AssignKnowledgeResult{}, err
 	}
@@ -580,6 +581,7 @@ func SetSkillSelection(r gitx.Runner, root, name, id string, enable bool, policy
 		value.Skills = kept
 	}
 	if result.Changed {
+		value.Format = format.SupportedKnowledgeFormat
 		if err := value.Validate(); err != nil {
 			return result, err
 		}

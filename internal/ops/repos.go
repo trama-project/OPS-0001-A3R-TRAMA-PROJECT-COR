@@ -145,7 +145,7 @@ func AddRepo(r gitx.Runner, opts AddRepoOptions) (AddRepoResult, error) {
 	g := guard.New(r, dir)
 	g.AllowPrompt(opts.Interactive)
 	g.SetURLPolicy(opts.URLPolicy)
-	changed, needsCommit, err := g.WritePointer(format.Pointer{Format: 1, Loom: loomURL})
+	changed, needsCommit, err := g.WritePointer(format.Pointer{Format: format.SupportedPointerFormat, Loom: loomURL})
 	if err != nil {
 		return AddRepoResult{}, err
 	}
@@ -155,6 +155,7 @@ func AddRepo(r gitx.Runner, opts AddRepoOptions) (AddRepoResult, error) {
 		}
 	}
 
+	manifest.Format = format.SupportedManifestFormat
 	manifest.Repos = append(manifest.Repos, format.Repo{
 		Name:      name,
 		URL:       opts.URL,
@@ -248,6 +249,7 @@ func RemoveRepo(r gitx.Runner, opts RepoOptions) (RemoveRepoResult, error) {
 		result.PointerRemoved = changed
 		result.CloneKept = true
 
+		manifest.Format = format.SupportedManifestFormat
 		manifest.Repos = append(manifest.Repos[:index], manifest.Repos[index+1:]...)
 		if err := manifest.ValidateWith(opts.URLPolicy); err != nil {
 			return RemoveRepoResult{}, err
@@ -267,6 +269,7 @@ func RemoveRepo(r gitx.Runner, opts RepoOptions) (RemoveRepoResult, error) {
 		return RemoveRepoResult{}, err
 	}
 
+	manifest.Format = format.SupportedManifestFormat
 	manifest.Repos = append(manifest.Repos[:index], manifest.Repos[index+1:]...)
 	if err := manifest.ValidateWith(opts.URLPolicy); err != nil {
 		return RemoveRepoResult{}, err

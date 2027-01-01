@@ -4,10 +4,11 @@ package format
 import (
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formaterr"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formatid"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/loompath"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/urlnorm"
 )
@@ -16,15 +17,15 @@ import (
 // simulate a newer binary; production keeps the v1 values. The real format
 // migrations live in internal/migrate.
 var (
-	SupportedManifestFormat  = 2
-	SupportedKnowledgeFormat = 1
-	SupportedPointerFormat   = 1
-	SupportedStateFormat     = 1
+	SupportedManifestFormat  = formatid.ID{Family: "cherenkov", Version: 1}
+	SupportedKnowledgeFormat = formatid.ID{Family: "cherenkov", Version: 1}
+	SupportedPointerFormat   = formatid.ID{Family: "cherenkov", Version: 1}
+	SupportedStateFormat     = formatid.ID{Family: "cherenkov", Version: 1}
 )
 
 // Manifest is loom.json (§4.1).
 type Manifest struct {
-	Format int              `json:"format"`
+	Format formatid.ID      `json:"format"`
 	Name   string           `json:"name"`
 	Repos  []Repo           `json:"repos"`
 	Skills map[string]Skill `json:"skills"`
@@ -50,10 +51,10 @@ type Skill struct {
 
 // Knowledge is knowledge.json (§4.2).
 type Knowledge struct {
-	Format int      `json:"format"`
-	Skills []string `json:"skills"`
-	Agents []string `json:"agents"`
-	Expose Expose   `json:"expose"`
+	Format formatid.ID `json:"format"`
+	Skills []string    `json:"skills"`
+	Agents []string    `json:"agents"`
+	Expose Expose      `json:"expose"`
 }
 
 // Expose is the extra selection that a repo-mode agent sees.
@@ -64,13 +65,13 @@ type Expose struct {
 
 // Pointer is .trama-loomref.json (§4.3).
 type Pointer struct {
-	Format int    `json:"format"`
-	Loom   string `json:"loom"`
+	Format formatid.ID `json:"format"`
+	Loom   string      `json:"loom"`
 }
 
 // State is .trama/state.json (§4.4).
 type State struct {
-	Format            int                   `json:"format"`
+	Format            formatid.ID           `json:"format"`
 	CreatedWith       string                `json:"createdWith"`
 	Agents            map[string]AgentState `json:"agents"`
 	Materialized      []Materialized        `json:"materialized"`
@@ -149,7 +150,7 @@ func (m *Manifest) ValidateWith(policy urlnorm.Policy) error {
 		if repo.Knowledge != "" && !isSafeSegment(repo.Knowledge) {
 			return formatInvalid(file)
 		}
-		if m.Format < 2 && repo.Knowledge != "" && repo.Knowledge != "main" {
+		if m.Format.Family == "" && m.Format.Version < 2 && repo.Knowledge != "" && repo.Knowledge != "main" {
 			// A 1.x binary only understands "main"; keep that contract so an old
 			// Trama refuses the file with E_FORMAT_NEWER after the format bump.
 			return formatInvalid(file)
@@ -368,23 +369,13 @@ func (s *State) Validate() error {
 	return nil
 }
 
-// validateFormat checks the format integer against the supported one.
-func validateFormat(file string, found, supported int) error {
-	if found > supported {
-		return failure.New(failure.CodeFormatNewer, "error.format.newer", map[string]string{
-			"file":      file,
-			"found":     strconv.Itoa(found),
-			"supported": strconv.Itoa(supported),
-		})
-	}
-	if found <= 0 {
-		return formatInvalid(file)
-	}
-	return nil
+// validateFormat checks the format against the supported one.
+func validateFormat(file string, found, supported formatid.ID) error {
+	return formaterr.Check(file, found, supported)
 }
 
 func formatInvalid(file string) *failure.Error {
-	return failure.New(failure.CodeFormatInvalid, "error.format.invalid", map[string]string{"file": file})
+	return formaterr.Invalid(file)
 }
 
 // windowsReserved lists the device names Windows rejects as folder names.

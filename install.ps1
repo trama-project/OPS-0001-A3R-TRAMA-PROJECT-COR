@@ -9,7 +9,7 @@ $Binary = 'trama.exe'
 $CustomDir = $env:TRAMA_INSTALL_DIR
 $DefaultDir = Join-Path $env:LOCALAPPDATA 'Programs\trama'
 if ($CustomDir) {
-    $InstallDir = $CustomDir
+    $InstallDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CustomDir)
 } else {
     $InstallDir = $DefaultDir
 }
@@ -19,6 +19,29 @@ $Target = Join-Path $InstallDir $Binary
 $ScriptPath = $PSCommandPath
 $CompletionStartMarker = '# >>> trama completion >>>'
 $CompletionEndMarker = '# <<< trama completion <<<'
+$PathStartMarker = '# >>> trama path >>>'
+$PathEndMarker = '# <<< trama path <<<'
+
+$ReleaseTable = @'
+# >>> trama release table >>>
+1.0.0 legacy 1 1 - 1 1 - 1
+1.0.1 legacy 1 1 - 1 1 - 1
+1.1.0 legacy 1 1 1 1 1 - 1
+1.2.0 legacy 1 1 1 1 1 - 1
+1.2.1 legacy 1 1 1 1 1 1 1
+1.3.1 legacy 2 1 2 1 1 1 1
+1.3.2 legacy 2 1 2 1 1 1 1
+1.4.0 legacy 2 1 2 1 1 1 1
+1.5.0 legacy 2 1 2 1 1 1 1
+1.5.1 legacy 2 1 2 1 1 1 1
+1.5.2 legacy 2 1 2 1 1 1 1
+1.6.0 legacy 2 1 2 1 1 1 1
+1.6.1 legacy 2 1 2 1 1 1 1
+1.6.2 legacy 2 1 2 1 1 1 1
+1.7.0 legacy 2 1 2 1 1 1 1
+2.0.0 cherenkov 1 1 1 1 1 1 1
+# <<< trama release table <<<
+'@
 
 function Fail([string]$Message) {
     throw $Message
@@ -174,6 +197,209 @@ function Get-CompletionVersionSupport([string]$RequestedVersion) {
     if (($major -lt 1) -or (($major -eq 1) -and ($minor -lt 5))) { return 'skip' }
     if (($major -eq 1) -and ($minor -eq 5) -and (($patch -eq 0) -or ($patch -eq 1))) { return 'warn' }
     return 'ok'
+}
+
+function Get-TramaReleaseRows {
+    $rows = @()
+    foreach ($raw in ($ReleaseTable -split "`r?`n")) {
+        $line = $raw.Trim()
+        if (-not $line) { continue }
+        if ($line.StartsWith('#')) { continue }
+        $parts = $line -split '\s+'
+        if ($parts.Count -ne 9) {
+            Fail "invalid release table row: $line"
+        }
+        $formats = @{
+            loom = $parts[2]
+            knowledge = $parts[3]
+            mcp = $parts[4]
+            pointer = $parts[5]
+            state = $parts[6]
+            ledger = $parts[7]
+            config = $parts[8]
+        }
+        $rows += @{
+            Version = $parts[0]
+            Family = $parts[1]
+            Formats = $formats
+        }
+    }
+    return $rows
+}
+
+function Get-ReleaseFormatSummary([hashtable]$Row) {
+    return "loom $($Row.Formats['loom']), knowledge $($Row.Formats['knowledge']), mcp $($Row.Formats['mcp']), pointer $($Row.Formats['pointer']), state $($Row.Formats['state']), ledger $($Row.Formats['ledger']), config $($Row.Formats['config'])"
+}
+
+function ConvertTo-TramaVersion([string]$Raw) {
+    $value = ''
+    if ($null -ne $Raw) { $value = $Raw.Trim() }
+    if (($value -eq '') -or ($value.ToLowerInvariant() -eq 'latest')) {
+        return @{ Latest = $true; Version = 'latest' }
+    }
+    if ($value.StartsWith('v') -or $value.StartsWith('V')) { $value = $value.Substring(1) }
+    if ($value -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$') {
+        Fail "invalid TRAMA_VERSION value '$Raw' (expected N.N.N with an optional -suffix, with or without a leading v)"
+    }
+    return @{ Latest = $false; Version = $value }
+}
+
+function Resolve-TramaSelection {
+    $typeNames = @('loom', 'knowledge', 'mcp', 'pointer', 'state', 'ledger', 'config')
+    $rawVersion = [Environment]::GetEnvironmentVariable('TRAMA_VERSION')
+    $rawFamily = [Environment]::GetEnvironmentVariable('TRAMA_FAMILY')
+    $rawFormats = [Environment]::GetEnvironmentVariable('TRAMA_FORMATS')
+    $versionInfo = ConvertTo-TramaVersion $rawVersion
+
+    $family = ''
+    if ($rawFamily) {
+        $family = $rawFamily.Trim().ToLowerInvariant()
+        if (($family -ne '') -and ($family -ne 'cherenkov') -and ($family -ne 'legacy')) {
+            Fail "invalid TRAMA_FAMILY value '$rawFamily' (expected cherenkov or legacy)"
+        }
+    }
+
+    $pinVersions = @{}
+    $pinFamilies = @{}
+    $pinFamilySeen = ''
+    $formatsMode = $false
+    if ($rawFormats -and ($rawFormats.Trim() -ne '')) {
+        $formatsMode = $true
+        foreach ($entry in ($rawFormats -split ',')) {
+            $e = $entry.Trim()
+            if ($e -eq '') { continue }
+            $eq = $e.IndexOf('=')
+            if ($eq -lt 1) {
+                Fail "invalid TRAMA_FORMATS entry '$e' (expected type=N, type=-N or type=family-N)"
+            }
+            $type = $e.Substring(0, $eq).Trim().ToLowerInvariant()
+            $vraw = $e.Substring($eq + 1).Trim()
+            if ($typeNames -notcontains $type) {
+                Fail "invalid TRAMA_FORMATS entry '$e': unknown type '$type' (expected loom, knowledge, mcp, pointer, state, ledger or config)"
+            }
+            $v = $vraw.ToLowerInvariant()
+            $pinFamily = ''
+            $pinNum = ''
+            if ($v -match '^([a-z]+)-([1-9][0-9]*)$') {
+                $pinFamily = $Matches[1]
+                $pinNum = $Matches[2]
+                if (($pinFamily -ne 'cherenkov') -and ($pinFamily -ne 'legacy')) {
+                    Fail "invalid TRAMA_FORMATS entry '$e': unknown family '$pinFamily' (expected cherenkov or legacy)"
+                }
+            } elseif ($v -match '^-([1-9][0-9]*)$') {
+                $pinFamily = 'legacy'
+                $pinNum = $Matches[1]
+            } elseif ($v -match '^([1-9][0-9]*)$') {
+                $pinFamily = ''
+                $pinNum = $Matches[1]
+            } else {
+                Fail "invalid TRAMA_FORMATS entry '$e' (expected type=N, type=-N or type=family-N)"
+            }
+            if ($pinVersions.ContainsKey($type)) {
+                if (($pinVersions[$type] -ne $pinNum) -or ($pinFamilies[$type] -ne $pinFamily)) {
+                    Fail "TRAMA_FORMATS has conflicting values for $type; nothing was installed or changed."
+                }
+                continue
+            }
+            if ($pinFamily -ne '') {
+                if (($family -ne '') -and ($pinFamily -ne $family)) {
+                    Fail "TRAMA_FORMATS entry '$e' uses family '$pinFamily' but TRAMA_FAMILY is '$family'; nothing was installed or changed."
+                }
+                if (($pinFamilySeen -ne '') -and ($pinFamily -ne $pinFamilySeen)) {
+                    Fail "TRAMA_FORMATS entries mix families '$pinFamilySeen' and '$pinFamily'; nothing was installed or changed."
+                }
+                $pinFamilySeen = $pinFamily
+            }
+            $pinVersions[$type] = $pinNum
+            $pinFamilies[$type] = $pinFamily
+        }
+    }
+
+    $fromTable = [bool]($family -or $formatsMode)
+    if ($fromTable) {
+        $constraintFamily = $family
+        if ((-not $constraintFamily) -and $pinFamilySeen) { $constraintFamily = $pinFamilySeen }
+        $rows = @(Get-TramaReleaseRows)
+        $selected = $null
+        $requestedRow = $null
+        foreach ($row in $rows) {
+            if (-not $versionInfo.Latest) {
+                if ($row.Version -eq $versionInfo.Version) {
+                    if (-not $requestedRow) { $requestedRow = $row }
+                } else {
+                    continue
+                }
+            }
+            if ($constraintFamily -and ($row.Family -ne $constraintFamily)) { continue }
+            $rowOk = $true
+            foreach ($type in $typeNames) {
+                if ($pinVersions.ContainsKey($type)) {
+                    $cell = [string]$row.Formats[$type]
+                    if (($cell -eq '-') -or ($cell -ne $pinVersions[$type])) {
+                        $rowOk = $false
+                        break
+                    }
+                }
+            }
+            if ($rowOk) { $selected = $row }
+        }
+        if ((-not $versionInfo.Latest) -and (-not $requestedRow)) {
+            Fail "TRAMA_VERSION $($versionInfo.Version) is not in the release table; nothing was installed or changed."
+        }
+        if ((-not $versionInfo.Latest) -and (-not $selected)) {
+            Fail "TRAMA_VERSION $($versionInfo.Version) is in the release table (family $($requestedRow.Family); $(Get-ReleaseFormatSummary $requestedRow)) and does not satisfy the requested pins; nothing was installed or changed."
+        }
+        if (-not $selected) {
+            $requestedParts = @()
+            if ($family) { $requestedParts += "TRAMA_FAMILY=$family" }
+            if ($formatsMode) { $requestedParts += "TRAMA_FORMATS=$($rawFormats.Trim())" }
+            $requestedText = $requestedParts -join ', '
+            if (-not $requestedText) { $requestedText = 'no pins' }
+            Fail "no release satisfies the requested pins ($requestedText); nothing was installed or changed."
+        }
+        $announcement = "Selected Trama $($selected.Version) (family $($selected.Family)): $(Get-ReleaseFormatSummary $selected)"
+        $resolvedVersion = $selected.Version
+    } else {
+        $announcement = ''
+        if ($versionInfo.Latest) {
+            $resolvedVersion = 'latest'
+        } else {
+            $resolvedVersion = $versionInfo.Version
+        }
+    }
+
+    return @{
+        Version = $resolvedVersion
+        Latest = $versionInfo.Latest
+        FromTable = $fromTable
+        Announcement = $announcement
+        VersionSupport = (Get-CompletionVersionSupport $resolvedVersion)
+    }
+}
+
+function Get-TramaDownloadBaseUrl([hashtable]$Selection) {
+    $downloadBase = [Environment]::GetEnvironmentVariable('TRAMA_DOWNLOAD_BASE')
+    if ($downloadBase) { return $downloadBase }
+    if ($Selection.Version -eq 'latest') {
+        return "https://github.com/$Repo/releases/latest/download"
+    }
+    return "https://github.com/$Repo/releases/download/v$($Selection.Version)"
+}
+
+function Format-SingleQuotedPath([string]$Value) {
+    return "'" + $Value.Replace("'", "''") + "'"
+}
+
+function Get-UserPathAddCommand([string]$Directory) {
+    $quoted = Format-SingleQuotedPath $Directory
+    $command = '$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey(''Environment'', $true); ' +
+        '$path = $key.GetValue(''Path'', '''', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); ' +
+        '$dir = ' + $quoted + '; ' +
+        'if (@($path -split '';'' | ForEach-Object { $_.TrimEnd(''\'') }) -notcontains $dir.TrimEnd(''\'')) { ' +
+        '$newPath = if ($path) { $path.TrimEnd('';'') + '';'' + $dir } else { $dir }; ' +
+        '$key.SetValue(''Path'', $newPath, [Microsoft.Win32.RegistryValueKind]::ExpandString) }; ' +
+        '$key.Close()'
+    return $command
 }
 
 function Get-CurrentEngineKind {
@@ -1134,6 +1360,11 @@ function Invoke-TramaInstall {
             return
         }
 
+        $selection = Resolve-TramaSelection
+        if ($selection.Announcement) {
+            Write-Host $selection.Announcement
+        }
+
         $arch = $env:PROCESSOR_ARCHITECTURE
         if ($env:PROCESSOR_ARCHITEW6432) { $arch = $env:PROCESSOR_ARCHITEW6432 }
         switch ($arch.ToUpperInvariant()) {
@@ -1153,18 +1384,14 @@ function Invoke-TramaInstall {
         }
 
         $completionMode = Get-CompletionMode
-        $versionSupport = Get-CompletionVersionSupport $Version
+        $versionSupport = $selection.VersionSupport
         $plans = @()
         if ($versionSupport -ne 'skip') {
             $engines = @(Get-TargetEngines)
             $plans = @(Invoke-CompletionSetup -Mode $completionMode -VersionSupport $versionSupport -Engines $engines)
         }
 
-        if ($Version -eq 'latest') {
-            if ($DownloadBase) { $Base = $DownloadBase } else { $Base = "https://github.com/$Repo/releases/latest/download" }
-        } else {
-            if ($DownloadBase) { $Base = $DownloadBase } else { $Base = "https://github.com/$Repo/releases/download/v$Version" }
-        }
+        $Base = Get-TramaDownloadBaseUrl -Selection $selection
 
         $Name = "trama-windows-$goArch.exe"
         $Tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("trama-install-" + [guid]::NewGuid().ToString('N'))
@@ -1174,8 +1401,14 @@ function Invoke-TramaInstall {
             $BinaryPath = Join-Path $Tmp $Name
             $SumsPath = Join-Path $Tmp 'SHA256SUMS'
             Write-Host "Downloading $Name"
-            Get-Download $Base $Name $BinaryPath
-            Get-Download $Base 'SHA256SUMS' $SumsPath
+            $downloadUrl = "$Base/$Name"
+            try {
+                Get-Download $Base $Name $BinaryPath
+                $downloadUrl = "$Base/SHA256SUMS"
+                Get-Download $Base 'SHA256SUMS' $SumsPath
+            } catch {
+                Fail "could not download Trama $($selection.Version) from ${downloadUrl}: $($_.Exception.Message); nothing was installed or changed."
+            }
 
             $line = Get-Content -LiteralPath $SumsPath | Where-Object { $_ -match ("^[0-9a-fA-F]{64}\s+\*?" + [regex]::Escape($Name) + '$') } | Select-Object -First 1
             if (-not $line) { Fail "SHA256SUMS has no entry for $Name" }
@@ -1203,6 +1436,12 @@ function Invoke-TramaInstall {
                 }
             } else {
                 Add-SessionPathEntry $InstallDir
+                $userPath = Get-UserPath
+                if (-not (Test-UserPathEntry $userPath $InstallDir)) {
+                    Write-Host "Add $InstallDir to your user PATH by running this PowerShell 5.1 command (it is not executed):"
+                    Write-Host (Get-UserPathAddCommand -Directory $InstallDir)
+                    Write-Host 'Open a new terminal after running it.'
+                }
             }
 
             $other = Get-Command trama -All -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1

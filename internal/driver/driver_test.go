@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formatid"
 	klayers "github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/knowledge"
 )
 
@@ -24,7 +25,7 @@ func writeFile(t *testing.T, dir, name, content string) {
 
 func knowledge() format.Knowledge {
 	return format.Knowledge{
-		Format: 1,
+		Format: formatid.Legacy(1),
 		Skills: []string{"*"},
 		Agents: []string{"claude", "opencode"},
 		Expose: format.Expose{

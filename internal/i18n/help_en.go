@@ -47,7 +47,7 @@ var helpEn = map[string]string{
 
 	"help.topic.layers.body":     "knowledge/main/ is the base that always applies. A repository may add one layer through repos[].knowledge; that layer adds instructions, commands, subagents, MCP servers and its own skill selection on top of main.\nWhen a name exists in main and in the layer, the layer wins. Skills and expose are the union.\nUse knowledge :new, knowledge :assign, knowledge :list and knowledge :remove to manage layers; project :doctor reports knowledge.shadowed.",
 	"help.topic.layers.docs":     "knowledge-layers.md",
-	"help.topic.mcp.body":        "One canonical file per server lives in knowledge/<layer>/mcp/<name>.json (format 2, no repos field).\nA server in knowledge/main/mcp/ reaches every repository; a server in knowledge/<layer>/mcp/ reaches only the repositories assigned to that layer. Project mode receives only main.\nproject :migrate drops a legacy repos [\"*\"] filter and stops with E_MIGRATION_MCP_REPOS for a concrete list; use mcp :list, mcp :enable and mcp :disable.",
+	"help.topic.mcp.body":        "One canonical file per server lives in knowledge/<layer>/mcp/<name>.json (format cherenkov-1, no repos field).\nA server in knowledge/main/mcp/ reaches every repository; a server in knowledge/<layer>/mcp/ reaches only the repositories assigned to that layer. Project mode receives only main.\nAdd servers with mcp :add, inspect them with mcp :show, remove them with mcp :remove, and manage them with mcp :list, mcp :enable and mcp :disable.\nproject :migrate drops a legacy repos [\"*\"] filter and stops with E_MIGRATION_MCP_REPOS for a concrete list.",
 	"help.topic.mcp.docs":        "mcp.md",
 	"help.topic.completion.body": "Run trama config :completion <shell> (powershell, bash, zsh or fish) and load the printed script from your shell profile. Trama never edits profiles.\nThe script calls the hidden command trama __complete <words...>, which completes subjects, actions, modifiers, enumerated values, project names (repos, skills, layers, agents, MCP servers, builtins) and native paths.\nIn bash and zsh, -? and /? can be expanded by pathname globbing; prefer --help or quote the alias.",
 	"help.topic.completion.docs": "completion.md",
@@ -84,7 +84,7 @@ var helpEn = map[string]string{
 	"help.examples.project.doctor": "trama project :doctor\ntrama --json project :doctor",
 	"help.related.project.doctor":  "project :status, project :migrate, project :builtins",
 
-	"help.long.project.migrate":        "Back up the project files and apply pending format migrations to state, manifest, knowledge, MCP definitions and pointers, then re-materialize. Requires a clean loom that is not behind origin.",
+	"help.long.project.migrate":        "Back up the project files and apply pending format migrations to state, manifest, knowledge, MCP definitions, pointers, the import ledger and the global configuration, then re-materialize. Requires a clean loom that is not behind origin.",
 	"help.mod.project.migrate.dry-run": "Print the migration plan without creating a backup or writing anything.",
 	"help.examples.project.migrate":    "trama project :migrate\ntrama project :migrate --dry-run",
 	"help.related.project.migrate":     "loom :push, loom :pull, project :status",
@@ -238,6 +238,29 @@ var helpEn = map[string]string{
 	"help.arg.knowledge.remove":      "Name of the knowledge layer to remove.",
 	"help.examples.knowledge.remove": "trama knowledge :remove backend\ntrama --json knowledge :remove backend",
 	"help.related.knowledge.remove":  "knowledge :new, knowledge :assign",
+
+	"help.action.mcp.add":    "define an MCP server from a pasted block or file",
+	"help.action.mcp.show":   "show a server's definition, variables and agent translations",
+	"help.action.mcp.remove": "remove an MCP server after confirmation",
+
+	"help.long.mcp.add":          "Read a JSON or JSONC block (from stdin, a pasted block or --file) or an MCP registry server.json, convert it to the canonical format with variable references and write knowledge/<layer>/mcp/<name>.json without touching agent files, state or trust. server.json accepts schema versions 2025-09-16 to 2025-12-11, npm (stdio) packages as npx and streamable-http remotes; with a terminal it asks which option to use and which optional variables to include.",
+	"help.mod.mcp.add.file":      "Read the block from this file instead of stdin.",
+	"help.mod.mcp.add.name":      "Name for a single unnamed server, replace the name of the only server in the block, or override the server.json derived name.",
+	"help.mod.mcp.add.knowledge": "Knowledge layer that receives the server.",
+	"help.mod.mcp.add.dry-run":   "Do everything except writing, and show the sanitized definition.",
+	"help.examples.mcp.add":      "trama mcp :add --file readme.md --name db\ntrama mcp :add --file server.json\ntrama mcp :add --knowledge backend --dry-run",
+	"help.related.mcp.add":       "mcp :show, mcp :remove, knowledge :import",
+
+	"help.long.mcp.show":     "Show every layer that holds an MCP server with its path, canonical definition (secrets masked), systems, repositories, trust, personal opt-out, variables and translations for Claude Code and OpenCode. Never writes anything.",
+	"help.arg.mcp.show":      "Name of the MCP server to show.",
+	"help.examples.mcp.show": "trama mcp :show db\ntrama --json mcp :show db",
+	"help.related.mcp.show":  "mcp :add, mcp :list, mcp :disable",
+
+	"help.long.mcp.remove":          "Remove one canonical MCP server file after confirmation. Without --knowledge it is removed only when exactly one layer holds it; damaged files can be removed too, but links and folders are refused.",
+	"help.arg.mcp.remove":           "Name of the MCP server to remove.",
+	"help.mod.mcp.remove.knowledge": "Knowledge layer that holds the server, when more than one has it.",
+	"help.examples.mcp.remove":      "trama mcp :remove db\ntrama mcp :remove --knowledge backend db",
+	"help.related.mcp.remove":       "mcp :add, mcp :show, mcp :list",
 
 	"help.long.mcp.list":     "List the canonical MCP servers with layer, effective repositories, command or URL, references, trust, personal opt-out and receiving agents.",
 	"help.examples.mcp.list": "trama mcp :list\ntrama --json mcp :list",

@@ -1,19 +1,23 @@
-// Package migrate applies the numbered format migrations of each file type.
+// Package migrate applies the format migrations of each file type.
 //
-// A Migration goes from N to N+1, so a chain applies in order until the
-// supported format. The registry is data (a table per kind), empty in v1.
+// A Migration goes from one format to its immediate successor: the next
+// version of the same family or version 1 of the successor family. The
+// registry is data (a table per kind), empty in v1.
 package migrate
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formaterr"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formatid"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/ledger"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/loompath"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/store"
 )
@@ -23,14 +27,16 @@ const (
 	KindManifest  = "loom"
 	KindKnowledge = "knowledge"
 	KindMCP       = "mcp"
+	KindLedger    = "ledger"
 	KindPointer   = "pointer"
 	KindState     = "state"
 	KindConfig    = "config"
 )
 
-// Migration upgrades a document from From to From+1.
+// Migration upgrades a document from From to its immediate successor To.
 type Migration struct {
-	From  int
+	From  formatid.ID
+	To    formatid.ID
 	Apply func([]byte) ([]byte, error)
 }
 
@@ -45,23 +51,24 @@ const (
 
 // Registry holds the supported format and the migrations of each kind.
 type Registry struct {
-	supported  map[string]int
-	migrations map[string]map[int]Migration
+	supported  map[string]formatid.ID
+	migrations map[string]map[formatid.ID]Migration
 }
 
 // NewRegistry returns a registry with the current formats and the production
 // migrations.
 func NewRegistry() *Registry {
 	r := &Registry{
-		supported: map[string]int{
+		supported: map[string]formatid.ID{
 			KindManifest:  format.SupportedManifestFormat,
 			KindKnowledge: format.SupportedKnowledgeFormat,
-			KindMCP:       2,
+			KindMCP:       formatid.ID{Family: "cherenkov", Version: 1},
+			KindLedger:    ledger.SupportedFormat,
 			KindPointer:   format.SupportedPointerFormat,
 			KindState:     format.SupportedStateFormat,
-			KindConfig:    1, // config.SupportedFormat; kept here to avoid a cycle
+			KindConfig:    formatid.ID{Family: "cherenkov", Version: 1}, // config.SupportedFormat; kept here to avoid a cycle
 		},
-		migrations: map[string]map[int]Migration{},
+		migrations: map[string]map[formatid.ID]Migration{},
 	}
 	r.registerProduction()
 	return r
@@ -71,10 +78,10 @@ func NewRegistry() *Registry {
 // manifest 1→2 step only raises the format, because every 1.x repo already
 // names its knowledge.
 func (r *Registry) registerProduction() {
-	_ = r.Add(KindManifest, Migration{From: 1, Apply: func(data []byte) ([]byte, error) {
+	_ = r.Add(KindManifest, Migration{From: formatid.Legacy(1), To: formatid.Legacy(2), Apply: func(data []byte) ([]byte, error) {
 		var doc map[string]any
 		if err := json.Unmarshal(data, &doc); err != nil {
-			return nil, formatInvalid(KindManifest)
+			return nil, formaterr.Invalid(KindManifest)
 		}
 		doc["format"] = 2
 		if repos, ok := doc["repos"].([]any); ok {
@@ -90,7 +97,91 @@ func (r *Registry) registerProduction() {
 		}
 		return json.MarshalIndent(doc, "", "  ")
 	}})
-	_ = r.Add(KindMCP, Migration{From: 1, Apply: migrateMCP1to2})
+	_ = r.Add(KindMCP, Migration{From: formatid.Legacy(1), To: formatid.Legacy(2), Apply: migrateMCP1to2})
+
+	cherenkov1 := formatid.ID{Family: "cherenkov", Version: 1}
+	steps := []struct {
+		kind string
+		from formatid.ID
+	}{
+		{KindManifest, formatid.Legacy(2)},
+		{KindMCP, formatid.Legacy(2)},
+		{KindKnowledge, formatid.Legacy(1)},
+		{KindPointer, formatid.Legacy(1)},
+		{KindState, formatid.Legacy(1)},
+		{KindLedger, formatid.Legacy(1)},
+		{KindConfig, formatid.Legacy(1)},
+	}
+	for _, step := range steps {
+		kind := step.kind
+		_ = r.Add(kind, Migration{From: step.from, To: cherenkov1, Apply: func(data []byte) ([]byte, error) {
+			out, err := replaceTopLevelFormat(data, `"cherenkov-1"`)
+			if err != nil {
+				return nil, formaterr.Invalid(kind)
+			}
+			return out, nil
+		}})
+	}
+}
+
+// replaceTopLevelFormat changes only the value of the top-level "format" key
+// (the one encoding/json uses: the last match, case-insensitively). Every
+// other byte of the document is preserved.
+func replaceTopLevelFormat(data []byte, value string) ([]byte, error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	token, err := dec.Token()
+	if err != nil {
+		return nil, err
+	}
+	if delim, ok := token.(json.Delim); !ok || delim != '{' {
+		return nil, fmt.Errorf("not a JSON object")
+	}
+	start, end := -1, -1
+	for dec.More() {
+		keyToken, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		key, ok := keyToken.(string)
+		if !ok {
+			return nil, fmt.Errorf("invalid object key")
+		}
+		afterKey := dec.InputOffset()
+		i := afterKey
+		for i < int64(len(data)) && isJSONSpace(data[i]) {
+			i++
+		}
+		if i >= int64(len(data)) || data[i] != ':' {
+			return nil, fmt.Errorf("missing colon")
+		}
+		i++
+		for i < int64(len(data)) && isJSONSpace(data[i]) {
+			i++
+		}
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return nil, err
+		}
+		if strings.EqualFold(key, "format") {
+			start = int(i)
+			end = int(dec.InputOffset())
+		}
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, err
+	}
+	if start < 0 || end < start {
+		return nil, fmt.Errorf("missing format")
+	}
+	out := make([]byte, 0, len(data)+(len(value)-(end-start)))
+	out = append(out, data[:start]...)
+	out = append(out, value...)
+	out = append(out, data[end:]...)
+	return out, nil
+}
+
+func isJSONSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r'
 }
 
 // migrateMCP1to2 removes the repos filter of format 1. A concrete list cannot
@@ -99,7 +190,7 @@ func (r *Registry) registerProduction() {
 func migrateMCP1to2(data []byte) ([]byte, error) {
 	var doc map[string]any
 	if err := json.Unmarshal(data, &doc); err != nil {
-		return nil, formatInvalid(KindMCP)
+		return nil, formaterr.Invalid(KindMCP)
 	}
 	repos, ok := doc["repos"]
 	if ok {
@@ -127,43 +218,73 @@ func describeRepos(value any) string {
 }
 
 // SetSupported overrides the supported format of kind (tests inject new kinds).
-func (r *Registry) SetSupported(kind string, supported int) {
+func (r *Registry) SetSupported(kind string, supported formatid.ID) {
 	r.supported[kind] = supported
 }
 
 // Supported returns the supported format of kind, or zero when unknown.
-func (r *Registry) Supported(kind string) int {
+func (r *Registry) Supported(kind string) formatid.ID {
 	return r.supported[kind]
 }
 
-// Add registers one migration for kind.
+// Add registers one migration for kind. The destination must be the immediate
+// successor of the source: the next version of the same family, or version 1
+// of the family whose predecessor is the source family.
 func (r *Registry) Add(kind string, migration Migration) error {
-	if migration.From <= 0 || migration.Apply == nil {
-		return fmt.Errorf("migrate: invalid migration from %d", migration.From)
+	if migration.From.IsZero() || migration.To.IsZero() || migration.Apply == nil {
+		return fmt.Errorf("migrate: invalid migration from %s to %s", migration.From.String(), migration.To.String())
+	}
+	if err := checkImmediate(migration.From, migration.To); err != nil {
+		return fmt.Errorf("migrate: %s: %v", kind, err)
 	}
 	if r.migrations[kind] == nil {
-		r.migrations[kind] = map[int]Migration{}
+		r.migrations[kind] = map[formatid.ID]Migration{}
 	}
 	if _, exists := r.migrations[kind][migration.From]; exists {
-		return fmt.Errorf("migrate: duplicate migration for %s from %d", kind, migration.From)
+		return fmt.Errorf("migrate: duplicate migration for %s from %s", kind, migration.From.String())
 	}
 	r.migrations[kind][migration.From] = migration
 	return nil
 }
 
+// checkImmediate accepts only a step to the next version of the same family or
+// to version 1 of a family whose immediate predecessor is the source family.
+func checkImmediate(from, to formatid.ID) error {
+	if !formatid.KnownFamily(from.Family) {
+		return fmt.Errorf("unknown family %q", from.Family)
+	}
+	if !formatid.KnownFamily(to.Family) {
+		return fmt.Errorf("unknown family %q", to.Family)
+	}
+	if from.Family == to.Family {
+		if to.Version != from.Version+1 {
+			return fmt.Errorf("not an immediate successor: %s -> %s", from.String(), to.String())
+		}
+		return nil
+	}
+	if to.Version != 1 {
+		return fmt.Errorf("not an immediate successor: %s -> %s", from.String(), to.String())
+	}
+	pred, ok := formatid.Predecessor(to.Family)
+	if !ok || pred != from.Family {
+		return fmt.Errorf("family %s does not follow %s", to.Family, from.Family)
+	}
+	return nil
+}
+
 // Check reports whether found needs migrations, is current or is newer.
-func (r *Registry) Check(kind string, found int) (Status, error) {
+func (r *Registry) Check(kind string, found formatid.ID) (Status, error) {
 	supported, ok := r.supported[kind]
 	if !ok {
-		return 0, formatInvalid(kind)
+		return 0, formaterr.Invalid(kind)
 	}
-	if found <= 0 {
-		return 0, formatInvalid(kind)
+	if found.IsZero() {
+		return 0, formaterr.Invalid(kind)
 	}
-	if found > supported {
-		return 0, formatNewer(kind, found, supported)
+	if !formatid.KnownFamily(found.Family) || formatid.Compare(found, supported) > 0 {
+		return 0, formaterr.Newer(kind, found, supported)
 	}
-	if found < supported {
+	if formatid.Compare(found, supported) < 0 {
 		return NeedsMigration, nil
 	}
 	return UpToDate, nil
@@ -174,40 +295,44 @@ func (r *Registry) Check(kind string, found int) (Status, error) {
 func (r *Registry) Run(kind string, data []byte) ([]byte, bool, error) {
 	supported, ok := r.supported[kind]
 	if !ok {
-		return nil, false, formatInvalid(kind)
+		return nil, false, formaterr.Invalid(kind)
 	}
 
-	var header struct {
-		Format int `json:"format"`
+	header, err := parseHeader(data)
+	if err != nil || header.IsZero() {
+		return nil, false, formaterr.Invalid(kind)
 	}
-	if err := json.Unmarshal(data, &header); err != nil || header.Format <= 0 {
-		return nil, false, formatInvalid(kind)
-	}
-	if header.Format > supported {
-		return nil, false, formatNewer(kind, header.Format, supported)
+	if !formatid.KnownFamily(header.Family) || formatid.Compare(header, supported) > 0 {
+		return nil, false, formaterr.Newer(kind, header, supported)
 	}
 
 	out := data
 	changed := false
-	for current := header.Format; current < supported; current++ {
+	trailingNewline := bytes.HasSuffix(data, []byte("\n"))
+	current := header
+	for current != supported {
 		migration, ok := r.migrations[kind][current]
 		if !ok {
+			return nil, false, missingMigration(kind, current)
+		}
+		if !formatid.KnownFamily(migration.To.Family) || formatid.Compare(migration.To, supported) > 0 {
 			return nil, false, missingMigration(kind, current)
 		}
 		next, err := migration.Apply(out)
 		if err != nil {
 			return nil, false, err
 		}
-
-		var nextHeader struct {
-			Format int `json:"format"`
-		}
-		if err := json.Unmarshal(next, &nextHeader); err != nil || nextHeader.Format != current+1 {
+		nextFormat, err := parseHeader(next)
+		if err != nil || nextFormat.IsZero() || nextFormat != migration.To {
 			return nil, false, brokenMigration(kind, current)
 		}
 
 		out = next
+		current = migration.To
 		changed = true
+	}
+	if changed && trailingNewline && !bytes.HasSuffix(out, []byte("\n")) {
+		out = append(out, '\n')
 	}
 
 	return out, changed, nil
@@ -250,7 +375,7 @@ func SetDefault(registry *Registry) func() {
 }
 
 // Check uses the v1 registry.
-func Check(kind string, found int) (Status, error) {
+func Check(kind string, found formatid.ID) (Status, error) {
 	return defaultRegistry.Check(kind, found)
 }
 
@@ -268,8 +393,8 @@ func RunFile(kind, path string) (bool, error) {
 type FileStatus struct {
 	Kind      string
 	Path      string
-	Found     int
-	Supported int
+	Found     formatid.ID
+	Supported formatid.ID
 	Status    Status
 }
 
@@ -302,12 +427,23 @@ func (r *Registry) Pending(root, configPath string) ([]FileStatus, error) {
 	}
 	files = append(files, knowledge)
 
-	if layers, err := os.ReadDir(filepath.Join(root, "loom", loompath.Root)); err == nil {
+	loomDir := filepath.Join(root, "loom")
+	if layers, err := os.ReadDir(filepath.Join(loomDir, loompath.Root)); err == nil {
 		for _, layer := range layers {
 			if !layer.IsDir() {
 				continue
 			}
-			dir := filepath.Join(root, "loom", loompath.Root, layer.Name(), "mcp")
+			if layer.Name() != loompath.Main {
+				layerKnowledge := loompath.File(loomDir, layer.Name(), "knowledge.json")
+				status, _, ok, err := r.pendingFile(KindKnowledge, layerKnowledge, false)
+				if err != nil {
+					return nil, err
+				}
+				if ok {
+					files = append(files, status)
+				}
+			}
+			dir := loompath.File(loomDir, layer.Name(), "mcp")
 			entries, err := os.ReadDir(dir)
 			if err != nil {
 				continue
@@ -316,15 +452,21 @@ func (r *Registry) Pending(root, configPath string) ([]FileStatus, error) {
 				if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".json") {
 					continue
 				}
-				status, _, ok, err := r.pendingFile(KindMCP, filepath.Join(dir, entry.Name()), false)
-				if err != nil {
-					return nil, err
-				}
+				status, ok := r.pendingMCPFile(filepath.Join(dir, entry.Name()))
 				if ok {
 					files = append(files, status)
 				}
 			}
 		}
+	}
+
+	ledgerPath := filepath.Join(loomDir, filepath.FromSlash(ledger.Path))
+	ledgerStatus, _, ok, err := r.pendingFile(KindLedger, ledgerPath, false)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		files = append(files, ledgerStatus)
 	}
 
 	var header struct {
@@ -370,27 +512,40 @@ func (r *Registry) pendingFile(kind, path string, required bool) (FileStatus, []
 		return FileStatus{}, nil, false, err
 	}
 
-	var header struct {
-		Format int `json:"format"`
-	}
-	if err := json.Unmarshal(data, &header); err != nil || header.Format <= 0 {
-		return FileStatus{}, nil, false, formatInvalid(kind)
+	header, err := parseHeader(data)
+	if err != nil || header.IsZero() {
+		return FileStatus{}, nil, false, formaterr.Invalid(path)
 	}
 	supported, ok := r.supported[kind]
 	if !ok {
-		return FileStatus{}, nil, false, formatInvalid(kind)
-	}
-
-	status := UpToDate
-	switch {
-	case header.Format > supported:
-		status = Newer
-	case header.Format < supported:
-		status = NeedsMigration
+		return FileStatus{}, nil, false, formaterr.Invalid(kind)
 	}
 	return FileStatus{
-		Kind: kind, Path: path, Found: header.Format, Supported: supported, Status: status,
+		Kind: kind, Path: path, Found: header, Supported: supported,
+		Status: statusFor(header, supported),
 	}, data, true, nil
+}
+
+// pendingMCPFile inspects one canonical MCP file. An unreadable file or one
+// without a valid format is omitted: it is damaged content, not a pending
+// migration. A newer format is still reported so the command stops.
+func (r *Registry) pendingMCPFile(path string) (FileStatus, bool) {
+	data, err := store.ReadRaw(path)
+	if err != nil {
+		return FileStatus{}, false
+	}
+	header, err := parseHeader(data)
+	if err != nil || header.IsZero() {
+		return FileStatus{}, false
+	}
+	supported, ok := r.supported[KindMCP]
+	if !ok {
+		return FileStatus{}, false
+	}
+	return FileStatus{
+		Kind: KindMCP, Path: path, Found: header, Supported: supported,
+		Status: statusFor(header, supported),
+	}, true
 }
 
 // EnsureNoPending refuses a write command when a project file needs a
@@ -402,17 +557,27 @@ func EnsureNoPending(root string) error {
 	}
 	for _, file := range files {
 		if file.Status == Newer {
-			return failure.New(failure.CodeFormatNewer, "error.format.newer", map[string]string{
-				"file":      file.Path,
-				"found":     strconv.Itoa(file.Found),
-				"supported": strconv.Itoa(file.Supported),
-			})
+			return formaterr.Newer(file.Path, file.Found, file.Supported)
 		}
 	}
 	var pending []string
+	manifestPending := false
+	for _, file := range files {
+		if file.Kind == KindManifest && file.Status == NeedsMigration {
+			manifestPending = true
+		}
+	}
+	if manifestPending {
+		for _, file := range files {
+			if file.Kind == KindPointer && file.Status == UpToDate {
+				return failure.New(failure.CodeMigratePending, "error.migrate.pending_pull",
+					map[string]string{"repo": filepath.Base(filepath.Dir(file.Path))})
+			}
+		}
+	}
 	for _, file := range files {
 		if file.Status == NeedsMigration {
-			pending = append(pending, fmt.Sprintf("%s (%d->%d)", file.Path, file.Found, file.Supported))
+			pending = append(pending, fmt.Sprintf("%s (%s->%s)", file.Path, file.Found.String(), file.Supported.String()))
 		}
 	}
 	if len(pending) > 0 {
@@ -423,28 +588,42 @@ func EnsureNoPending(root string) error {
 	return nil
 }
 
-func formatInvalid(kind string) *failure.Error {
-	return failure.New(failure.CodeFormatInvalid, "error.format.invalid", map[string]string{"file": kind})
+// parseHeader reads only the format field without strict validation.
+func parseHeader(data []byte) (formatid.ID, error) {
+	var header struct {
+		Format formatid.ID `json:"format"`
+	}
+	if err := json.Unmarshal(data, &header); err != nil {
+		return formatid.ID{}, err
+	}
+	return header.Format, nil
 }
 
-func formatNewer(kind string, found, supported int) *failure.Error {
-	return failure.New(failure.CodeFormatNewer, "error.format.newer", map[string]string{
-		"file":      kind,
-		"found":     strconv.Itoa(found),
-		"supported": strconv.Itoa(supported),
-	})
+// statusFor compares found with supported; an unknown family is newer.
+func statusFor(found, supported formatid.ID) Status {
+	if !formatid.KnownFamily(found.Family) {
+		return Newer
+	}
+	switch cmp := formatid.Compare(found, supported); {
+	case cmp > 0:
+		return Newer
+	case cmp < 0:
+		return NeedsMigration
+	default:
+		return UpToDate
+	}
 }
 
-func missingMigration(kind string, from int) *failure.Error {
+func missingMigration(kind string, from formatid.ID) *failure.Error {
 	return failure.New(failure.CodeMigrateMissing, "error.migrate.missing", map[string]string{
 		"kind": kind,
-		"from": strconv.Itoa(from),
+		"from": from.String(),
 	})
 }
 
-func brokenMigration(kind string, from int) *failure.Error {
+func brokenMigration(kind string, from formatid.ID) *failure.Error {
 	return failure.New(failure.CodeMigrateBroken, "error.migrate.broken", map[string]string{
 		"kind": kind,
-		"from": strconv.Itoa(from),
+		"from": from.String(),
 	})
 }

@@ -22,11 +22,86 @@
 - **Agent file not updated**: a tracked or unmanaged target is never overwritten
   (`W_TARGET_TRACKED`/`W_TARGET_EXISTS`); a locally edited copy is kept
   (`W_LOCAL_EDIT`). Check `project :doctor`.
-- **MCP variable missing**: `project :doctor` lists `W_MCP_VAR_MISSING` without
-  reading the value. On Windows, after creating or changing a user variable,
-  reopen the agent; in OpenCode 2.x, stop its background service or restart the
-  computer (in the real validation, OpenCode did not see the variable until the
-  machine was restarted).
+- **Damaged MCP file**: an unreadable canonical MCP file or one without a valid
+  `format` is skipped with `W_MCP_INVALID` and its relative path; its
+  materialization is removed and the command continues. Fix the JSON in
+  `loom/knowledge/<layer>/mcp/<name>.json`. `loom :push` refuses a changed MCP
+  file it cannot review — invalid JSON, a duplicate key in any object,
+  non-object root, unknown top-level field, wrong type in a known field,
+  override key not allowed, or `oauth` with an unknown field or wrong type —
+  with `E_FORMAT_INVALID` naming the path and
+  without showing values, so secrets are not published unchecked; a newer
+  `format` still needs a newer Trama (`E_FORMAT_NEWER`). `project :migrate`
+  (also `--dry-run`) warns `W_MCP_ARGS_REF` for a pending definition whose
+  `args` contains a `${` that is not `${NAME}`; it does not show the argument or
+  block the migration, but fix those arguments before linking.
+- **Migration fails after some commits**: `E_MIGRATE_FAILED` tells which
+  repositories were committed (`confirmed`) and which pointers were restored
+  (`pending`), with the backup path. Run `trama loom :push` and then
+  `trama project :migrate` again. A failed push only warns `W_PUSH_FAILED` with
+  the repository name and the migration continues.
+- **Commands stop with `E_MIGRATE_PENDING`**: the project has old files. Run
+  `trama project :migrate`; `project :doctor` and `project :status` only warn,
+  and `loom :pull`, `loom :push` (warns), `project :join`, `help`, `--version`,
+  `config` and completion still work. If the message says
+  `error.migrate.pending_pull`, run `trama loom :pull`; if the loom is already
+  current, ask a teammate to publish it with `trama loom :push` or run
+  `project :migrate`. If `project :migrate` answers `error.migrate.pointer_remote`,
+  run `git pull` in that repository and repeat.
+- **Cherenkov and Trama 1.7.0**: 2.0 writes `"format": "cherenkov-1"` and Trama
+  1.7.0 answers "invalid format" (`E_FORMAT_INVALID`) when it reads it. Update
+  every member to 2.0 before pulling a migrated loom; there is no migration
+  backwards. 2.0 still reads old numeric formats.
+- **Global config migration**: `project :migrate` also migrates the config with a
+  `config.json.bak`; a damaged, missing or unknown-family config is ignored, and
+  a write failure only warns `W_CONFIG_WRITE_FAILED` without undoing the project
+  migration. Rerunning `project :migrate` on a migrated project says up to date
+  without touching any byte or creating a backup.
+- **MCP variable missing**: materialization warns `W_MCP_VAR_MISSING` for each
+  undefined referenced variable of a server that reaches an active agent
+  (`project :link` and every command reusing the MCP plan, text and `--json`,
+  without blocking or duplicates) and `project :doctor` still reports its
+  finding once. Only presence is checked; the value is never read. Define the
+  variable in your environment. An unassigned variable reaches Claude Code as
+  the text `${VAR}` and OpenCode as an empty value. On Windows, after creating
+  or changing a user variable, reopen the agent; in OpenCode 2.x, stop its
+  background service or restart the computer (in the real validation, OpenCode
+  did not see the variable until the machine was restarted).
+- **Pasting an MCP block**: `mcp :add` never accepts the block as an argument
+  (`E_CLI_TOO_MANY_ARGS`). Run it with no block (reads stdin) or use `--file`.
+  On a terminal a pasted Markdown fence ends at its closing fence and a pasted
+  JSON object ends when the braces close without a trailing comma; finish stdin
+  with `Ctrl+D` on Linux or `Ctrl+Z` and Enter on Windows. If several Markdown
+  blocks have servers, a terminal asks for the number; without a terminal or
+  with `--json`, keep only one. PowerShell 5.1 converts piped text to ASCII, so
+  prefer `--file` (it accepts UTF-8 and UTF-16 with BOM) or pasting. After
+  `mcp :add`, define the missing variables and run `trama project :link` (or
+  `trama agent :add <agent>` if no agent is active). `mcp :remove` without a
+  terminal refuses; with `--json` it cancels and deletes nothing. `mcp :show`
+  masks secrets with `***`; a damaged file only shows its reason.
+- **Claude Code reads a remote credential as empty**: `mcp :add` warns
+  `W_MCP_VAR_CLAUDE_EMPTY` (`name`, `var`) for `ANTHROPIC_API_KEY`,
+  `ANTHROPIC_AUTH_TOKEN`, `AWS_BEARER_TOKEN_BEDROCK`, `HTTPS_PROXY` or
+  `NPM_TOKEN` referenced in a remote `url` or `headers`; check that agent's
+  behavior for those credentials.
+- **OpenCode 1.x option warning**: `W_MCP_OPTION_UNSUPPORTED` (`name`,
+  `option`) appears only with an active OpenCode 1.x agent. `oauth.authServerMetadataUrl`
+  is omitted in V1; an `opencode.timeout` object is reduced to `catalog`, or
+  `startup`, or `execution`. Update OpenCode to 2.x or remove the option if
+  needed.
+- **MCP import warnings**: `W_IMPORT_MCP_DEFAULT` means an imported
+  `${NAME:-default}` was saved as `${NAME}` and the default was discarded;
+  `W_IMPORT_MCP_FIELD` lists dropped or omitted field names (never values),
+  including `oauth` when a Claude `oauth` block is dropped (except an empty
+  `{}`); `W_IMPORT_MCP_SKIPPED` means the server uses an unsupported feature and was
+  omitted (for `cwd`, put the full path in `args` or use a variable). No warning
+  contains a value.
+- **Unsupported MCP features in the loom**: SSE, WebSocket, `cwd`, `envFile`,
+  `inputs` and `headersHelper` are not supported; `knowledge :import` omits
+  such servers with `W_IMPORT_MCP_SKIPPED`, and `${input:…}` is rejected the
+  same way. References do not accept `${NAME:-default}`. Also keep references
+  exact (`${NAME}` in `env`, `Bearer ${NAME}` or `${NAME}` in `headers`,
+  `${NAME}` anywhere in `args` and `url`).
 - **Special characters in a variable**: values containing `$`, `{`, `}` or `%`
   have not been ruled out as failing in OpenCode's `{env:}` substitution. Use
   alphanumeric passwords for the variables a `{env:NAME}` reference expands.
@@ -64,10 +139,33 @@
 - **`npx` MCP does not start on Windows**: the Claude driver wraps commands that
   resolve to `.cmd`/`.bat` as `cmd /c`; the OpenCode driver does not (2.4.x
   launches `npx` directly). The canonical file never contains the wrapper.
-- **Remote MCP headers**: variable expansion in `headers` of a remote server is
-  not verified in the desktop app (P-15); prefer `env` for local servers and
-  check the agent's own logs.
-- **Command not found after install**: open a new terminal; the installer adds
-  the install folder to the user PATH only when it uses the default location.
+- **Remote MCP headers and URL**: variable expansion in `headers` is not
+  verified in the desktop app (P-15); prefer `env` for local servers and check
+  the agent's own logs. Claude Code reads some credential variables in remote
+  `url`/`headers` as empty in some cases. A loom can request any environment
+  variable of the member in a remote `url` or `headers`; review the loom before
+  trusting it.
+- **Installer version and format pins**: `TRAMA_VERSION` accepts `N.N.N` or
+  `vN.N.N` with an optional suffix; `TRAMA_FAMILY` is `cherenkov` or `legacy`;
+  `TRAMA_FORMATS` is a comma-separated list of `type=version` pins for `loom`,
+  `knowledge`, `mcp`, `pointer`, `state`, `ledger` and `config`. Invalid shapes
+  stop before downloading. With `TRAMA_FAMILY` or `TRAMA_FORMATS`, the installer
+  picks the newest matching release from its release table and prints the
+  version and formats it writes; with `TRAMA_VERSION` too, that version must be
+  in the table and satisfy the pins. When nothing matches, the installer repeats
+  what was requested and says that nothing was installed or changed. See
+  [Getting started](getting-started.md#2-install-trama).
+- **Installer download failure**: the message names the Trama version being
+  installed and says that nothing was installed or changed; check the version
+  string, the network or `TRAMA_DOWNLOAD_BASE`.
+- **Command not found after install**: on Linux, the default folder
+  `~/.local/bin` gets a `# >>> trama path >>>` block in the shell profile when it
+  is not in `PATH`; run the printed `source <profile> && which trama && trama --help`
+  or open a new shell. With `TRAMA_INSTALL_DIR` the profile is not edited: run
+  the printed `echo 'export PATH="<dir>:$PATH"' >> ...` command (or
+  `fish_add_path`). On Windows, open a new terminal after the default folder is
+  added to the user PATH; with `TRAMA_INSTALL_DIR`, run the printed PowerShell
+  5.1 command and open a new terminal. `--uninstall` keeps the Linux PATH block
+  because `~/.local/bin` may be shared with other programs.
 
 Use `trama --json project :doctor` when reporting a problem.

@@ -7,11 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/config"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formaterr"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/grammar"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/i18n"
@@ -135,8 +135,8 @@ type builtinToggleData struct {
 type migrateFileData struct {
 	Kind string `json:"kind"`
 	Path string `json:"path"`
-	From int    `json:"from"`
-	To   int    `json:"to"`
+	From string `json:"from"`
+	To   string `json:"to"`
 }
 
 type migrateData struct {
@@ -220,6 +220,85 @@ type mcpToggleData struct {
 	Enabled  bool   `json:"enabled"`
 	Agents   int    `json:"agents"`
 	Entries  int    `json:"entries"`
+}
+
+type mcpAddOmittedData struct {
+	Name    string   `json:"name"`
+	Used    []string `json:"used_in"`
+	Secret  bool     `json:"secret"`
+	Choices []string `json:"choices"`
+}
+
+type mcpAddServerData struct {
+	Name             string              `json:"name"`
+	Type             string              `json:"type"`
+	Layer            string              `json:"layer"`
+	Path             string              `json:"path"`
+	OtherLayers      []string            `json:"other_layers"`
+	Winner           string              `json:"winner,omitempty"`
+	Disabled         bool                `json:"disabled"`
+	CmdStripped      bool                `json:"command_stripped"`
+	NameDerived      bool                `json:"name_derived"`
+	ChosenOption     string              `json:"chosen_option,omitempty"`
+	OmittedOptions   []string            `json:"omitted_options"`
+	OmittedOptionals []mcpAddOmittedData `json:"omitted_optionals"`
+	RepeatedArgs     []string            `json:"repeated_args"`
+	Definition       json.RawMessage     `json:"definition"`
+	DryRun           bool                `json:"-"`
+}
+
+type mcpAddVarData struct {
+	Name       string   `json:"name"`
+	Used       []string `json:"used_in"`
+	Defined    bool     `json:"defined"`
+	Suggested  string   `json:"suggested,omitempty"`
+	FullHeader bool     `json:"full_header"`
+	Secret     bool     `json:"secret"`
+	Choices    []string `json:"choices"`
+	SetCommand string   `json:"set_command,omitempty"`
+}
+
+type mcpAddData struct {
+	Form          string             `json:"form"`
+	SchemaVersion string             `json:"schema_version,omitempty"`
+	SchemaAssumed bool               `json:"schema_assumed"`
+	DryRun        bool               `json:"dry_run"`
+	Servers       []mcpAddServerData `json:"servers"`
+	Variables     []mcpAddVarData    `json:"variables"`
+	NextCommand   string             `json:"next_command"`
+}
+
+type mcpShowVarData struct {
+	Name    string `json:"name"`
+	Defined bool   `json:"defined"`
+}
+
+type mcpShowEntryData struct {
+	Layer      string           `json:"layer"`
+	Path       string           `json:"path"`
+	Valid      bool             `json:"valid"`
+	Reason     string           `json:"reason,omitempty"`
+	Definition json.RawMessage  `json:"definition,omitempty"`
+	Systems    []string         `json:"systems"`
+	Repos      []string         `json:"repos"`
+	Trusted    bool             `json:"trusted"`
+	Disabled   bool             `json:"disabled"`
+	Variables  []mcpShowVarData `json:"variables"`
+	Claude     json.RawMessage  `json:"claude,omitempty"`
+	OpenCode   json.RawMessage  `json:"opencode,omitempty"`
+}
+
+type mcpShowData struct {
+	Name    string             `json:"name"`
+	Servers []mcpShowEntryData `json:"servers"`
+}
+
+type mcpRemoveData struct {
+	Name      string `json:"name"`
+	Layer     string `json:"layer"`
+	Path      string `json:"path"`
+	Removed   bool   `json:"removed"`
+	Cancelled bool   `json:"cancelled"`
 }
 
 type loomPushData struct {
@@ -446,6 +525,10 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 		return code
 	}
 
+	if err := pendingGuard(inv.Subject, action.Name); err != nil {
+		return fail(err)
+	}
+
 	switch inv.Subject {
 	case "project":
 		runner, root, err := openProject()
@@ -497,7 +580,7 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 			if err := migrate.EnsureNoPending(root); err != nil {
 				return fail(err)
 			}
-			result, err := ops.LinkProject(runner, ops.ProjectLinkOptions{Root: root, Missing: action.Mod("missing"), URLPolicy: policy})
+			result, err := ops.LinkProject(runner, ops.ProjectLinkOptions{Root: root, Missing: action.Mod("missing"), MCP: mcpOptions(lang, nil, false), URLPolicy: policy})
 			if err != nil {
 				return fail(err)
 			}
@@ -513,14 +596,14 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 			return write(true, linkData{Agents: result.Agents}, nil, materializeWarnings(lang, result.Warnings))
 		case "migrate":
 			result, err := ops.MigrateProject(runner, ops.MigrateOptions{
-				Root: root, DryRun: action.Mod("dry-run") == "true", URLPolicy: policy,
+				Root: root, DryRun: action.Mod("dry-run") == "true", URLPolicy: policy, ConfigPath: configPath,
 			})
 			if err != nil {
 				return fail(err)
 			}
 			data := migrateData{Backup: result.Backup, Migrated: result.Migrated, UpToDate: result.UpToDate, Agents: result.Agents, Entries: result.Entries, NetworkPending: result.NetworkPending}
 			for _, file := range result.Files {
-				data.Files = append(data.Files, migrateFileData{Kind: file.Kind, Path: file.Path, From: file.From, To: file.To})
+				data.Files = append(data.Files, migrateFileData{Kind: file.Kind, Path: file.Path, From: file.From.String(), To: file.To.String()})
 			}
 			data.Files = nonNilSlice(data.Files)
 			warnings := materializeWarnings(lang, result.Warnings)
@@ -711,7 +794,7 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 			_, reposSet := action.Modifiers["repos"]
 			result, err := ops.AddAgent(runner, ops.AgentAddOptions{
 				Root: root, Name: *action.Arg, Mode: action.Mod("mode"), Repos: action.Mod("repos"), ReposSet: reposSet,
-				Missing: action.Mod("missing"), URLPolicy: policy,
+				Missing: action.Mod("missing"), MCP: mcpOptions(lang, nil, false), URLPolicy: policy,
 			})
 			if err != nil {
 				return fail(err)
@@ -826,7 +909,7 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 			return write(true, loomPushData{Changes: nonNilSlice(result.Changes), Subject: result.Subject, Branch: result.Branch, Remote: result.Remote,
 				Committed: result.Committed, Pushed: result.Pushed, UpToDate: result.UpToDate}, nil, pendingWarnings(lang, root))
 		case "pull":
-			result, err := ops.PullLoom(runner, ops.LoomPullOptions{Root: root, URLPolicy: policy})
+			result, err := ops.PullLoom(runner, ops.LoomPullOptions{Root: root, MCP: mcpOptions(lang, nil, false), URLPolicy: policy})
 			if err != nil {
 				return fail(err)
 			}
@@ -861,7 +944,7 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 			if err != nil {
 				return fail(err)
 			}
-			linked, err := ops.LinkProject(runner, ops.ProjectLinkOptions{Root: root, URLPolicy: policy})
+			linked, err := ops.LinkProject(runner, ops.ProjectLinkOptions{Root: root, MCP: mcpOptions(lang, nil, false), URLPolicy: policy})
 			if err != nil {
 				return fail(err)
 			}
@@ -907,7 +990,7 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 			data := knowledgeRemoveData{Knowledge: result.Name, Files: nonNilSlice(result.Files),
 				Removed: result.Removed, Cancelled: result.Removed == 0}
 			if result.Removed > 0 {
-				linked, err := ops.LinkProject(runner, ops.ProjectLinkOptions{Root: root, URLPolicy: policy})
+				linked, err := ops.LinkProject(runner, ops.ProjectLinkOptions{Root: root, MCP: mcpOptions(lang, nil, false), URLPolicy: policy})
 				if err != nil {
 					return fail(err)
 				}
@@ -974,6 +1057,96 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 			return fail(err)
 		}
 		switch action.Name {
+		case "add":
+			file, _ := action.Modifiers["file"]
+			layer := action.Mod("knowledge")
+			result, err := ops.AddMCP(ops.MCPAddOptions{
+				Root: root, Layer: layer, Name: action.Modifiers["name"], File: file,
+				Stdin: stdinReader, Interactive: false, DryRun: action.Mod("dry-run") == "true",
+				MCP: mcpOptions(lang, nil, false), URLPolicy: policy,
+			})
+			if err != nil {
+				return fail(err)
+			}
+			data := mcpAddData{
+				Form: result.Form, SchemaVersion: result.SchemaVersion, SchemaAssumed: result.SchemaAssumed,
+				DryRun:  result.DryRun,
+				Servers: []mcpAddServerData{}, Variables: []mcpAddVarData{},
+				NextCommand: result.NextCommand,
+			}
+			for _, server := range result.Servers {
+				omitted := []mcpAddOmittedData{}
+				for _, item := range server.OmittedOptionals {
+					omitted = append(omitted, mcpAddOmittedData{
+						Name: item.Name, Used: nonNilSlice(item.Used), Secret: item.Secret,
+						Choices: nonNilSlice(item.Choices),
+					})
+				}
+				data.Servers = append(data.Servers, mcpAddServerData{
+					Name: server.Name, Type: server.Type, Layer: server.Layer, Path: server.Path,
+					OtherLayers: nonNilSlice(server.OtherLayers), Winner: server.Winner,
+					Disabled: server.Disabled, CmdStripped: server.CmdStripped,
+					NameDerived: server.NameDerived, ChosenOption: server.ChosenOption,
+					OmittedOptions: nonNilSlice(server.OmittedOptions), OmittedOptionals: omitted,
+					RepeatedArgs: nonNilSlice(server.RepeatedArgs),
+					Definition:   json.RawMessage(server.Definition),
+				})
+			}
+			for _, variable := range result.Variables {
+				data.Variables = append(data.Variables, mcpAddVarData{
+					Name: variable.Name, Used: nonNilSlice(variable.Used), Defined: variable.Defined,
+					Suggested: variable.Suggested, FullHeader: variable.FullHeader,
+					Secret: variable.Secret, Choices: nonNilSlice(variable.Choices), SetCommand: variable.SetCommand,
+				})
+			}
+			return write(true, data, nil, materializeWarnings(lang, result.Warnings))
+		case "show":
+			name := ""
+			if action.Arg != nil {
+				name = *action.Arg
+			}
+			result, err := ops.ShowMCP(ops.MCPShowOptions{
+				Root: root, Name: name, MCP: mcpOptions(lang, nil, false), URLPolicy: policy,
+			})
+			if err != nil {
+				return fail(err)
+			}
+			data := mcpShowData{Name: result.Name, Servers: []mcpShowEntryData{}}
+			for _, entry := range result.Entries {
+				item := mcpShowEntryData{
+					Layer: entry.Layer, Path: entry.Path, Valid: entry.Valid, Reason: entry.Reason,
+					Systems: nonNilSlice(entry.Systems), Repos: nonNilSlice(entry.Repos),
+					Trusted: entry.Trusted, Disabled: entry.Disabled,
+					Variables: []mcpShowVarData{},
+				}
+				if entry.Valid {
+					item.Definition = json.RawMessage(entry.DefinitionBytes)
+					item.Claude = json.RawMessage(entry.Claude)
+					item.OpenCode = json.RawMessage(entry.OpenCode)
+				}
+				for _, variable := range entry.Variables {
+					item.Variables = append(item.Variables, mcpShowVarData{Name: variable.Name, Defined: variable.Defined})
+				}
+				data.Servers = append(data.Servers, item)
+			}
+			return write(true, data, nil, nil)
+		case "remove":
+			name := ""
+			if action.Arg != nil {
+				name = *action.Arg
+			}
+			layer, hasLayer := action.Modifiers["knowledge"]
+			result, err := ops.RemoveMCP(ops.MCPRemoveOptions{
+				Root: root, Name: name, Layer: layer, HasLayer: hasLayer,
+				Confirm: func(string) (bool, error) { return false, nil }, URLPolicy: policy,
+			})
+			if err != nil {
+				return fail(err)
+			}
+			return write(true, mcpRemoveData{
+				Name: result.Name, Layer: result.Layer, Path: result.Path,
+				Removed: result.Removed, Cancelled: result.Cancelled,
+			}, nil, nil)
 		case "list":
 			statuses, warnings, err := ops.ListMCP(root, policy)
 			if err != nil {
@@ -994,7 +1167,7 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 			}
 			enable := action.Name == "enable"
 			result, err := ops.SetMCPEnabled(runner, ops.MCPStateOptions{
-				Root: root, Name: *action.Arg, Enable: enable, URLPolicy: policy,
+				Root: root, Name: *action.Arg, Enable: enable, MCP: mcpOptions(lang, nil, false), URLPolicy: policy,
 			})
 			if err != nil {
 				return fail(err)
@@ -1034,7 +1207,7 @@ func runJSON(inv grammar.Invocation, lang string, dir string, dirErr, loadErr er
 			}
 			return fail(failure.New(failure.CodeConfigUnreadable, "error.config.unreadable", map[string]string{"file": configPath}))
 		}
-		if cfg.Format == 0 {
+		if cfg.Format.IsZero() {
 			cfg.Format = config.SupportedFormat
 		}
 		cfg.Lang = value
@@ -1071,7 +1244,8 @@ func splitRepos(value string) []string {
 func toJSONError(lang string, err error) *jsonError {
 	var ferr *failure.Error
 	if errors.As(err, &ferr) {
-		return &jsonError{Code: ferr.Code, Params: ferr.Params, Message: i18n.T(lang, ferr.Key, ferr.Params)}
+		params := errorDisplayParams(ferr)
+		return &jsonError{Code: ferr.Code, Params: params, Message: i18n.T(lang, ferr.Key, params)}
 	}
 	return &jsonError{Code: failure.CodeGitFailed, Message: err.Error()}
 }
@@ -1112,11 +1286,7 @@ func pendingFormatNewer(root string) error {
 	}
 	for _, file := range files {
 		if file.Status == migrate.Newer {
-			return failure.New(failure.CodeFormatNewer, "error.format.newer", map[string]string{
-				"file":      file.Path,
-				"found":     strconv.Itoa(file.Found),
-				"supported": strconv.Itoa(file.Supported),
-			})
+			return formaterr.Newer(file.Path, file.Found, file.Supported)
 		}
 	}
 	return nil
@@ -1132,7 +1302,7 @@ func pendingWarnings(lang, root string) []jsonWarning {
 		if file.Status == migrate.NeedsMigration {
 			out = append(out, jsonWarning{Code: "W_MIGRATE_PENDING", Params: map[string]string{"path": file.Path},
 				Message: i18n.T(lang, "cli.project.status.migration_pending", map[string]string{
-					"path": file.Path, "kind": file.Kind, "found": strconv.Itoa(file.Found), "supported": strconv.Itoa(file.Supported),
+					"path": file.Path, "kind": file.Kind, "found": file.Found.String(), "supported": file.Supported.String(),
 				})})
 		}
 	}
@@ -1186,6 +1356,15 @@ func warningMessage(lang string, warning materialize.Warning) string {
 		return i18n.T(lang, "warn.import.cleanup_skipped", nil)
 	case ops.WImportNothing:
 		return i18n.T(lang, "warn.import.nothing", nil)
+	case ops.WImportMCPDefault:
+		return i18n.T(lang, "warn.import.mcp_default", params)
+	case ops.WImportMCPField:
+		return i18n.T(lang, "warn.import.mcp_field", params)
+	case ops.WImportMCPSkipped:
+		if strings.Contains(params["field"], "cwd") {
+			return i18n.T(lang, "warn.import.mcp_skipped_cwd", params)
+		}
+		return i18n.T(lang, "warn.import.mcp_skipped", params)
 	case ops.WKnowledgeSkillsAll:
 		return i18n.T(lang, "warn.knowledge.skills_all", params)
 	case ops.WKnowledgeLayerSkillsAll:
@@ -1200,8 +1379,16 @@ func warningMessage(lang string, warning materialize.Warning) string {
 		return i18n.T(lang, "warn.mcp.var_missing", params)
 	case ops.WMCPVarChars:
 		return i18n.T(lang, "warn.mcp.var_chars", params)
+	case ops.WMCPVarClaudeEmpty:
+		return i18n.T(lang, "warn.mcp.var_claude_empty", params)
+	case ops.WMCPOptionUnsupported:
+		return i18n.T(lang, "warn.mcp.option_unsupported", params)
+	case ops.WMCPArgsRef:
+		return i18n.T(lang, "warn.mcp.args_ref", params)
 	case ops.WMCPExeMissing:
 		return i18n.T(lang, "warn.mcp.exe_missing", params)
+	case ops.WarningConfigWrite:
+		return i18n.T(lang, "warn.config.write_failed", params)
 	case "W_PUSH_SKIPPED":
 		reason := params["reason"]
 		switch reason {
@@ -1210,7 +1397,12 @@ func warningMessage(lang string, warning materialize.Warning) string {
 		case "foreign-commits":
 			reason = i18n.T(lang, "warn.push.reason.foreign_commits", nil)
 		}
+		if repo := params["repo"]; repo != "" {
+			return i18n.T(lang, "warn.push_skipped_repo", map[string]string{"repo": repo, "reason": reason})
+		}
 		return i18n.T(lang, "warn.push_skipped", map[string]string{"reason": reason})
+	case "W_PUSH_FAILED":
+		return i18n.T(lang, "warn.push_failed", params)
 	case "W_PUBLIC_REPO_PRIVATE_LOOM":
 		return i18n.T(lang, "warn.public_repo_private_loom", nil)
 	}

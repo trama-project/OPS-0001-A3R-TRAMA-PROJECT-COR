@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os/exec"
@@ -61,6 +62,26 @@ func RenderClaude(defs []Definition, opt Options) ([]byte, error) {
 				entry["headers"] = cloneMap(d.Headers)
 			}
 		}
+		if len(bytes.TrimSpace(d.OAuth)) > 0 {
+			common, err := parseCommonOAuth(d.OAuth)
+			if err != nil {
+				return nil, err
+			}
+			object := map[string]any{}
+			if common.HasClientID {
+				object["clientId"] = common.ClientID
+			}
+			if common.HasScope {
+				object["scopes"] = common.Scope
+			}
+			if common.HasCallbackPort {
+				object["callbackPort"] = common.CallbackPort
+			}
+			if common.HasAuthServerMetadata {
+				object["authServerMetadataUrl"] = common.AuthServerMetadataURL
+			}
+			entry["oauth"] = object
+		}
 		if err := overlay(entry, d.Claude, "claude"); err != nil {
 			return nil, err
 		}
@@ -81,26 +102,31 @@ func RenderOpenCode(defs []Definition, opt Options) (json.RawMessage, error) {
 		if err := validateOverrides("opencode", d.OpenCode); err != nil {
 			return nil, err
 		}
+		_, overrideOAuth := d.OpenCode["oauth"]
 		entry := map[string]any{}
 		switch d.Type {
 		case TypeLocal:
-			command := append([]string{d.Command}, d.Args...)
+			args := make([]string, len(d.Args))
+			for i, arg := range d.Args {
+				args[i] = replaceRefsOpenCode(arg)
+			}
+			command := append([]string{d.Command}, args...)
 			entry["type"] = TypeLocal
 			entry["command"] = command
 			if len(d.Env) > 0 {
 				env := make(map[string]string, len(d.Env))
 				for key, value := range d.Env {
-					env[key] = toOpenCodeRef(value)
+					env[key] = replaceRefsOpenCode(value)
 				}
 				entry["environment"] = env
 			}
 		case TypeRemote:
 			entry["type"] = TypeRemote
-			entry["url"] = d.URL
+			entry["url"] = replaceRefsOpenCode(d.URL)
 			if len(d.Headers) > 0 {
 				headers := make(map[string]string, len(d.Headers))
 				for key, value := range d.Headers {
-					headers[key] = toOpenCodeRef(value)
+					headers[key] = replaceRefsOpenCode(value)
 				}
 				entry["headers"] = headers
 			}
@@ -111,8 +137,22 @@ func RenderOpenCode(defs []Definition, opt Options) (json.RawMessage, error) {
 		if err := applyOpenCodeEnabled(entry, opt.OpenCodeMajor); err != nil {
 			return nil, err
 		}
-		if oauth, ok := entry["oauth"]; ok {
-			entry["oauth"] = openCodeOAuth(oauth, opt.OpenCodeMajor)
+		if overrideOAuth {
+			entry["oauth"] = openCodeOAuth(entry["oauth"], opt.OpenCodeMajor)
+		} else if len(bytes.TrimSpace(d.OAuth)) > 0 {
+			common, err := parseCommonOAuth(d.OAuth)
+			if err != nil {
+				return nil, err
+			}
+			entry["oauth"] = commonOpenCodeOAuth(common, opt.OpenCodeMajor)
+		}
+		if value, ok := entry["timeout"]; ok {
+			translated, omit := openCodeTimeout(value, opt.OpenCodeMajor)
+			if omit {
+				delete(entry, "timeout")
+			} else {
+				entry["timeout"] = translated
+			}
 		}
 		servers[d.Name] = entry
 	}
@@ -122,6 +162,56 @@ func RenderOpenCode(defs []Definition, opt Options) (json.RawMessage, error) {
 		section = map[string]any{"servers": servers}
 	}
 	return json.Marshal(section)
+}
+
+func commonOpenCodeOAuth(common commonOAuth, major int) map[string]any {
+	out := map[string]any{}
+	if common.HasClientID {
+		if major == 1 {
+			out["clientId"] = common.ClientID
+		} else {
+			out["client_id"] = common.ClientID
+		}
+	}
+	if common.HasScope {
+		out["scope"] = common.Scope
+	}
+	if common.HasCallbackPort {
+		if major == 1 {
+			out["callbackPort"] = common.CallbackPort
+		} else {
+			out["callback_port"] = common.CallbackPort
+		}
+	}
+	if common.HasAuthServerMetadata && major != 1 {
+		out["auth_server_metadata_url"] = common.AuthServerMetadataURL
+	}
+	return out
+}
+
+func openCodeTimeout(value any, major int) (any, bool) {
+	switch typed := value.(type) {
+	case float64:
+		if major == 1 {
+			return typed, false
+		}
+		if typed <= 0 {
+			return nil, true
+		}
+		return map[string]any{"startup": typed, "catalog": typed, "execution": typed}, false
+	case map[string]any:
+		if major != 1 {
+			return typed, false
+		}
+		for _, key := range []string{"catalog", "startup", "execution"} {
+			if item, ok := typed[key]; ok {
+				return item, false
+			}
+		}
+		return typed, false
+	default:
+		return value, false
+	}
 }
 
 func overlay(entry map[string]any, overrides map[string]json.RawMessage, agent string) error {
@@ -153,8 +243,9 @@ func toOpenCodeRef(value string) string {
 	return value
 }
 
-// openCodeOAuth translates the references of an oauth object to OpenCode
-// syntax. V2 also uses snake_case; scope is kept literal and false/{} stay
+// openCodeOAuth translates the references and keys of an oauth override object
+// to OpenCode syntax. V2 uses snake_case; V1 keeps the camelCase keys and
+// drops authServerMetadataUrl. scope is kept literal and false/{} stay
 // unchanged.
 func openCodeOAuth(value any, major int) any {
 	object, ok := value.(map[string]any)
@@ -163,6 +254,9 @@ func openCodeOAuth(value any, major int) any {
 	}
 	converted := make(map[string]any, len(object))
 	for key, item := range object {
+		if major == 1 && key == "authServerMetadataUrl" {
+			continue
+		}
 		outKey := key
 		if major != 1 {
 			switch key {
@@ -170,6 +264,12 @@ func openCodeOAuth(value any, major int) any {
 				outKey = "client_id"
 			case "clientSecret":
 				outKey = "client_secret"
+			case "callbackPort":
+				outKey = "callback_port"
+			case "redirectUri":
+				outKey = "redirect_uri"
+			case "authServerMetadataUrl":
+				outKey = "auth_server_metadata_url"
 			}
 		}
 		if key != "scope" {

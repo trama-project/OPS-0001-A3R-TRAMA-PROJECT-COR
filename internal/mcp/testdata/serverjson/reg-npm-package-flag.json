@@ -1,0 +1,38 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "ai.clize/clize",
+  "description": "Real-world actions for AI coding agents: an inbox with approval outbox, deploys, domains, payments.",
+  "title": "Clize",
+  "repository": {
+    "url": "https://github.com/cooldk/clize-cli",
+    "source": "github"
+  },
+  "version": "0.52.0",
+  "websiteUrl": "https://clize.ai",
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "@clize/clize",
+      "version": "0.52.0",
+      "runtimeHint": "npx",
+      "transport": {
+        "type": "stdio"
+      },
+      "runtimeArguments": [
+        {
+          "description": "Resolve bins from the @clize/clize package",
+          "type": "named",
+          "name": "--package",
+          "value": "@clize/clize"
+        },
+        {
+          "description": "The MCP server entry point (the package's second bin; the default bin is the clize CLI)",
+          "type": "positional",
+          "value": "clize-mcp",
+          "valueHint": "clize-mcp"
+        }
+      ]
+    }
+  ]
+}

@@ -121,6 +121,7 @@ func TestRequiredKeysExist(t *testing.T) {
 		"error.url.scheme",
 		"error.format.invalid",
 		"error.format.newer",
+		"error.format.family_unknown",
 		"error.store.read",
 		"error.store.write",
 		"error.store.not_found",

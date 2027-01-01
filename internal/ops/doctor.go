@@ -12,9 +12,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/config"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/driver"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formaterr"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/guard"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/knowledge"
@@ -161,17 +163,18 @@ func Doctor(r gitx.Runner, opts DoctorOptions) (DoctorReport, error) {
 			if file.Kind == migrate.KindConfig {
 				continue // the global config is ignored, never blocking
 			}
-			return DoctorReport{}, failure.New(failure.CodeFormatNewer, "error.format.newer", map[string]string{
-				"file":      file.Path,
-				"found":     strconv.Itoa(file.Found),
-				"supported": strconv.Itoa(file.Supported),
-			})
+			return DoctorReport{}, formaterr.Newer(file.Path, file.Found, file.Supported)
 		case migrate.NeedsMigration:
+			if file.Kind == migrate.KindConfig {
+				if _, err := config.Load(filepath.Dir(file.Path)); err != nil {
+					continue // a damaged config is ignored
+				}
+			}
 			report.Findings = append(report.Findings, DoctorFinding{Code: DoctorMigrationPending, Params: map[string]string{
 				"kind":      file.Kind,
 				"path":      file.Path,
-				"found":     strconv.Itoa(file.Found),
-				"supported": strconv.Itoa(file.Supported),
+				"found":     file.Found.String(),
+				"supported": file.Supported.String(),
 			}})
 		}
 	}
@@ -459,7 +462,11 @@ func mcpDoctorFindings(root string, st format.State, manifest format.Manifest, o
 	}
 	var findings []DoctorFinding
 	for _, warning := range warnings {
-		findings = append(findings, DoctorFinding{Code: warning.Code, Params: warning.Params})
+		code := warning.Code
+		if code == WMCPInvalid {
+			code = DoctorMCPInvalid
+		}
+		findings = append(findings, DoctorFinding{Code: code, Params: warning.Params})
 	}
 
 	copyState := st

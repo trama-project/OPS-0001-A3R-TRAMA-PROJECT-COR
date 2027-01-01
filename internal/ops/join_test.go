@@ -7,13 +7,14 @@ import (
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formatid"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/ops"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/store"
 )
 
 // newLoomRemote creates a bare loom with a manifest and a knowledge descriptor.
-func newLoomRemote(t *testing.T, r gitx.Runner, name string, repos []format.Repo, manifestFormat int) string {
+func newLoomRemote(t *testing.T, r gitx.Runner, name string, repos []format.Repo, manifestFormat formatid.ID) string {
 	t.Helper()
 
 	base := t.TempDir()
@@ -35,7 +36,7 @@ func newLoomRemote(t *testing.T, r gitx.Runner, name string, repos []format.Repo
 		t.Fatal(err)
 	}
 	knowledge := format.Knowledge{
-		Format: 1,
+		Format: formatid.Legacy(1),
 		Skills: []string{"*"},
 		Agents: []string{"claude"},
 		Expose: format.Expose{Documents: []string{}, Tools: []string{}},
@@ -60,7 +61,7 @@ func addPointer(t *testing.T, r gitx.Runner, bare, loomRef string) {
 
 	clone := filepath.Join(t.TempDir(), "clone")
 	run(t, r, "", "clone", "--", bare, clone)
-	pointer := format.Pointer{Format: 1, Loom: loomRef}
+	pointer := format.Pointer{Format: formatid.Legacy(1), Loom: loomRef}
 	if err := store.WriteJSON(filepath.Join(clone, ".trama-loomref.json"), pointer); err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +79,7 @@ func TestJoinFromLoom(t *testing.T) {
 	loom := newLoomRemote(t, r, "demo", []format.Repo{
 		{Name: "api", URL: apiURL, Branch: "main", Knowledge: "main"},
 		{Name: "bot", URL: botURL, Branch: "main", Knowledge: "main"},
-	}, 1)
+	}, formatid.Legacy(1))
 	dir := t.TempDir()
 	announced := ""
 	result, err := ops.JoinProject(r, ops.JoinProjectOptions{
@@ -158,7 +159,7 @@ func TestJoinRepoUnreachable(t *testing.T) {
 	loom := newLoomRemote(t, r, "demo", []format.Repo{
 		{Name: "api", URL: fileURL(api), Branch: "main", Knowledge: "main"},
 		{Name: "gone", URL: missing, Branch: "main", Knowledge: "main"},
-	}, 1)
+	}, formatid.Legacy(1))
 	dir := t.TempDir()
 
 	result, err := ops.JoinProject(r, ops.JoinProjectOptions{
@@ -195,7 +196,7 @@ func TestJoinRepoUnreachable(t *testing.T) {
 func TestJoinLoomNewer(t *testing.T) {
 	t.Parallel()
 	r := newRunnerWithHome(t, true)
-	loom := newLoomRemote(t, r, "demo", nil, 3)
+	loom := newLoomRemote(t, r, "demo", nil, formatid.ID{Family: "cherenkov", Version: 2})
 	dir := t.TempDir()
 
 	_, err := ops.JoinProject(r, ops.JoinProjectOptions{
@@ -217,7 +218,7 @@ func TestJoinLoomNewer(t *testing.T) {
 func TestJoinDestNotEmpty(t *testing.T) {
 	t.Parallel()
 	r := newRunnerWithHome(t, true)
-	loom := newLoomRemote(t, r, "demo", nil, 1)
+	loom := newLoomRemote(t, r, "demo", nil, formatid.Legacy(1))
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "demo")
 	if err := os.MkdirAll(dest, 0o755); err != nil {
@@ -247,7 +248,7 @@ func TestJoinDestNotEmpty(t *testing.T) {
 func TestJoinUnsafeLoomName(t *testing.T) {
 	t.Parallel()
 	r := newRunnerWithHome(t, true)
-	loom := newLoomRemote(t, r, "..", nil, 1)
+	loom := newLoomRemote(t, r, "..", nil, formatid.Legacy(1))
 	dir := t.TempDir()
 
 	_, err := ops.JoinProject(r, ops.JoinProjectOptions{
@@ -276,7 +277,7 @@ func TestJoinFromRepo(t *testing.T) {
 	loom := newLoomRemote(t, r, "demo", []format.Repo{
 		{Name: "api", URL: apiURL, Branch: "main", Knowledge: "main"},
 		{Name: "bot", URL: botURL, Branch: "main", Knowledge: "main"},
-	}, 1)
+	}, formatid.Legacy(1))
 	addPointer(t, r, api, fileURL(loom))
 	dir := t.TempDir()
 
@@ -442,7 +443,7 @@ func TestJoinLoomMissingKnowledge(t *testing.T) {
 	base := t.TempDir()
 	seed := filepath.Join(base, "loom-seed")
 	run(t, r, "", "init", "-b", "main", seed)
-	manifest := format.Manifest{Format: 1, Name: "demo", Repos: []format.Repo{}, Skills: map[string]format.Skill{}}
+	manifest := format.Manifest{Format: formatid.Legacy(1), Name: "demo", Repos: []format.Repo{}, Skills: map[string]format.Skill{}}
 	if err := store.WriteJSON(filepath.Join(seed, "loom.json"), manifest); err != nil {
 		t.Fatal(err)
 	}
@@ -488,7 +489,7 @@ func TestJoinInvalidURL(t *testing.T) {
 func TestJoinEmptyDirAccepted(t *testing.T) {
 	t.Parallel()
 	r := newRunnerWithHome(t, true)
-	loom := newLoomRemote(t, r, "demo", nil, 1)
+	loom := newLoomRemote(t, r, "demo", nil, formatid.Legacy(1))
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "demo")
 	if err := os.MkdirAll(dest, 0o755); err != nil {

@@ -109,6 +109,7 @@ func cleanEnv(remove []string, overrides map[string]string) []string {
 func envList(overrides map[string]string) []string {
 	remove := []string{
 		"TRAMA_INSTALL_DIR", "TRAMA_DOWNLOAD_BASE", "TRAMA_COMPLETION", "TRAMA_VERSION",
+		"TRAMA_FAMILY", "TRAMA_FORMATS",
 		"TRAMA_TEST_PROFILE", "TRAMA_TEST_PROFILE_PS51", "TRAMA_TEST_PROFILE_PWSH",
 		"CI", "SHELL", "ZDOTDIR", "XDG_CONFIG_HOME",
 	}

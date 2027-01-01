@@ -30,6 +30,43 @@ nothing and prints how to enable it. See
 [completion.md](completion.md) for details and the checks that can stop the
 installer without changing anything.
 
+On Linux the default folder `~/.local/bin` is also added to the shell profile
+with a marked `# >>> trama path >>>` block when it is not already in `PATH`,
+independently of `TRAMA_COMPLETION` and without asking; the installer prints
+the `source` command to load it. With `TRAMA_INSTALL_DIR` the profile is not
+edited and the installer prints the command to add that folder instead.
+Uninstall keeps the PATH block because `~/.local/bin` may be shared with other
+programs. On Windows the default folder still goes into the user PATH; with
+`TRAMA_INSTALL_DIR` the installer prints, without running it, a PowerShell 5.1
+command that adds the folder safely.
+
+To pin the installed release, set environment variables before running the
+installer:
+
+- `TRAMA_VERSION`: `N.N.N` or `vN.N.N` (also `V`), with an optional
+  `-[0-9A-Za-z.]+` suffix; empty or `latest` installs the latest. Any other
+  value stops the installer before downloading.
+- `TRAMA_FAMILY`: `cherenkov` or `legacy` (the unnamed numeric formats `-1` and
+  `-2`), case-insensitive.
+- `TRAMA_FORMATS`: comma-separated `type=version` pins for `loom`, `knowledge`,
+  `mcp`, `pointer`, `state`, `ledger` and `config`. A version is `N`, `-N`
+  (legacy) or `<family>-N`; empty entries (such as a trailing comma) are
+  ignored. An unknown type, an invalid shape, two different values for a type,
+  or a family different from `TRAMA_FAMILY` or from another entry is an error.
+
+Unset variables impose no restriction. With `TRAMA_FAMILY` or `TRAMA_FORMATS`
+the installer picks the newest release in its built-in release table that
+satisfies every pin, prints the chosen version and the formats it writes, and
+uses that release's download URL; a bare `N` accepts either family (`loom=2`
+resolves to 1.7.0, `loom=1` to 2.0.0). With `TRAMA_VERSION` as well, that
+version must be in the table and satisfy the pins; the error shows what that
+version writes. If no release matches, the installer stops and says that
+nothing was installed or changed. All checks finish before asking, downloading
+or writing anything. The resolved version decides whether tab completion is
+offered (1.5.0 or newer). `TRAMA_DOWNLOAD_BASE` still overrides the URL. If the
+download fails, the message names the version and says that nothing was
+installed.
+
 ## 3. Create the project
 
 Run this outside any git repository.

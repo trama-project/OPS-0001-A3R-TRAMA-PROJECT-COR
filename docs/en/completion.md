@@ -54,8 +54,12 @@ Use `TRAMA_COMPLETION=yes|no|ask` (default `ask`; any other value is an error):
   the profile; it prints how to load completion manually or how to rerun with
   `TRAMA_COMPLETION=yes`.
 
-`TRAMA_VERSION` older than 1.5.0 does not offer completion; 1.5.0 and 1.5.1
-warn that Tab has known bugs.
+The resolved Trama version (from `TRAMA_VERSION`, or from the release table when
+`TRAMA_FAMILY` or `TRAMA_FORMATS` is set) decides this: older than 1.5.0 does
+not offer completion; 1.5.0 and 1.5.1 warn that Tab has known bugs. The version
+and format pins are validated and resolved before asking, downloading or
+writing anything; see [Getting started](getting-started.md) for the variables
+and the release table.
 
 ### What can stop the installer
 
@@ -101,9 +105,37 @@ manager); `sudo` (`SUDO_USER` with uid 0; repeat without `sudo`; real root in a
 container continues); and an install folder on a `noexec` filesystem (detected
 with Trama's own temporary script; it suggests a different example folder with
 a `curl … | sh` command that sets `TRAMA_INSTALL_DIR`, and says the folder must
-allow execution and be on `PATH`). A folder not in `PATH` still gets the block
-and the existing `PATH` warning; bash also warns when the login profile
-(`~/.bash_profile`, `~/.bash_login` or `~/.profile`) does not mention `~/.bashrc`.
+allow execution and be on `PATH`). These checks belong to tab completion; the
+`PATH` block below does not block the installation.
+
+When the install folder is not in `PATH`, the installer handles it after
+installing the binary, independently of `TRAMA_COMPLETION` and without asking.
+With the default folder (`TRAMA_INSTALL_DIR` unset) it adds a marked block
+between `# >>> trama path >>>` and `# <<< trama path <<<` at the end of the
+profile: `export PATH="$HOME/.local/bin:$PATH"` in `~/.bashrc` or the same
+`.zshrc` used for completion, and
+`set -gx PATH "$HOME/.local/bin" $PATH` in
+`${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d/trama-path.fish`. It never adds
+it twice: an existing block is left untouched, and an active profile line that
+already puts `.local/bin` in `PATH` (including `fish_add_path`) skips the block.
+It reuses the safe profile write (backup, restoration, links, CRLF) and then
+prints `source <profile> && which trama && trama --help`. Incomplete markers, a
+profile that is not writable or belongs to another user, a link to
+`/nix/store`, an immutable profile, `sudo` or an unsupported shell do not block
+the installation: the installer warns and shows the command to run instead.
+With `TRAMA_INSTALL_DIR` set it never edits the profile and prints the command
+to add that absolute folder instead:
+`echo 'export PATH="<dir>:$PATH"' >> ~/.bashrc && source ~/.bashrc && which trama && trama --help`
+(or `.zshrc` for zsh, `fish_add_path` for fish). `--uninstall` keeps the PATH
+block and says so, because `~/.local/bin` is shared with other programs.
+Bash also warns when the login profile (`~/.bash_profile`, `~/.bash_login` or
+`~/.profile`) does not mention `~/.bashrc`.
+
+On Windows the default folder still goes into the user PATH as before. With
+`TRAMA_INSTALL_DIR`, if the folder is not in the user PATH, the installer prints
+(without running it) a PowerShell 5.1 command that adds it without duplicates
+and without expanding variables already in `PATH`
+(`DoNotExpandEnvironmentNames`, `ExpandString`).
 
 SELinux, AppArmor or fapolicyd cannot be detected without running the binary:
 the block sends errors to `/dev/null` so it does not print errors on every

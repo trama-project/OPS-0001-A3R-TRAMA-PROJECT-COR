@@ -9,6 +9,7 @@ import (
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/driver"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formatid"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/ops"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/store"
 )
@@ -73,7 +74,7 @@ func TestLayersPerRepo(t *testing.T) {
 	write(t, filepath.Join(root, "loom"), "knowledge/main/commands/review.md",
 		"---\nname: review\ndescription: Main review\n---\nmain body\n")
 	addLayer(t, root, "backend", format.Knowledge{
-		Format: 1, Skills: []string{"beta"}, Agents: []string{"claude"},
+		Format: formatid.Legacy(1), Skills: []string{"beta"}, Agents: []string{"claude"},
 		Expose: format.Expose{Documents: []string{}, Tools: []string{}},
 	}, map[string]string{
 		"AGENTS.md":               "# backend\n",
@@ -136,7 +137,7 @@ func TestDoctorReportsShadowedKnowledge(t *testing.T) {
 	write(t, filepath.Join(root, "loom"), "knowledge/main/commands/review.md",
 		"---\nname: review\ndescription: Main\n---\n")
 	addLayer(t, root, "backend", format.Knowledge{
-		Format: 1, Skills: []string{"*"}, Agents: []string{"claude"},
+		Format: formatid.Legacy(1), Skills: []string{"*"}, Agents: []string{"claude"},
 		Expose: format.Expose{Documents: []string{}, Tools: []string{}},
 	}, map[string]string{
 		"AGENTS.md":          "# backend\n",
@@ -192,7 +193,7 @@ func TestProjectIndexOnlyWithLayers(t *testing.T) {
 	}
 
 	addLayer(t, root, "backend", format.Knowledge{
-		Format: 1, Skills: []string{}, Agents: []string{"claude"},
+		Format: formatid.Legacy(1), Skills: []string{}, Agents: []string{"claude"},
 		Expose: format.Expose{Documents: []string{}, Tools: []string{}},
 	}, map[string]string{"AGENTS.md": "# backend\n"})
 	assignKnowledge(t, root, "api", "backend")
@@ -235,7 +236,7 @@ func TestMCPLayerReachesOnlyItsRepos(t *testing.T) {
 	write(t, filepath.Join(root, "loom"), "knowledge/main/mcp/shared.json",
 		`{"format":2,"type":"remote","url":"https://shared.example.com/mcp"}`)
 	addLayer(t, root, "backend", format.Knowledge{
-		Format: 1, Skills: []string{}, Agents: []string{"claude"},
+		Format: formatid.Legacy(1), Skills: []string{}, Agents: []string{"claude"},
 		Expose: format.Expose{Documents: []string{}, Tools: []string{}},
 	}, map[string]string{
 		"AGENTS.md":   "# backend\n",
@@ -301,7 +302,7 @@ func TestSkillSelectionPerKnowledge(t *testing.T) {
 	}
 }
 
-func setManifestFormat(t *testing.T, root string, value int) {
+func setManifestFormat(t *testing.T, root string, value formatid.ID) {
 	t.Helper()
 	path := filepath.Join(root, "loom", "loom.json")
 	var manifest format.Manifest
@@ -321,7 +322,7 @@ func TestLayersRequireFormatTwo(t *testing.T) {
 	if _, err := ops.AddRepo(r, ops.AddRepoOptions{Root: root, Name: "api", URL: fileURL(api), URLPolicy: allowFile}); err != nil {
 		t.Fatal(err)
 	}
-	setManifestFormat(t, root, 1)
+	setManifestFormat(t, root, formatid.Legacy(1))
 
 	if _, err := ops.NewKnowledge(root, "backend"); !failure.Is(err, failure.CodeMigratePending) {
 		t.Errorf("NewKnowledge on format 1 = %v, want E_MIGRATE_PENDING", err)

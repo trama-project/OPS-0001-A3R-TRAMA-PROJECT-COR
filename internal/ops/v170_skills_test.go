@@ -9,6 +9,7 @@ import (
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formatid"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/materialize"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/ops"
@@ -61,7 +62,7 @@ func newSegregateProject(t *testing.T) (string, gitx.Runner) {
 		addPoolSkill(t, root, id)
 	}
 	addLayer(t, root, "backend", format.Knowledge{
-		Format: 1, Skills: []string{}, Agents: []string{"claude"},
+		Format: formatid.Legacy(1), Skills: []string{}, Agents: []string{"claude"},
 		Expose: format.Expose{Documents: []string{}, Tools: []string{}},
 	}, map[string]string{"AGENTS.md": "# backend\n"})
 	return root, r
@@ -75,7 +76,7 @@ func TestSegregateSkillsMainWildcard(t *testing.T) {
 		addPoolSkill(t, root, id)
 	}
 	addLayer(t, root, "backend", format.Knowledge{
-		Format: 1, Skills: []string{"alpha"}, Agents: []string{"claude"},
+		Format: formatid.Legacy(1), Skills: []string{"alpha"}, Agents: []string{"claude"},
 		Expose: format.Expose{Documents: []string{}, Tools: []string{}},
 	}, map[string]string{"AGENTS.md": "# backend\n"})
 	assignKnowledge(t, root, "api", "backend")
@@ -131,7 +132,7 @@ func TestSegregateSkillsDryRunWritesNothing(t *testing.T) {
 		addPoolSkill(t, root, id)
 	}
 	addLayer(t, root, "backend", format.Knowledge{
-		Format: 1, Skills: []string{"alpha"}, Agents: []string{"claude"},
+		Format: formatid.Legacy(1), Skills: []string{"alpha"}, Agents: []string{"claude"},
 		Expose: format.Expose{Documents: []string{}, Tools: []string{}},
 	}, map[string]string{"AGENTS.md": "# backend\n"})
 	assignKnowledge(t, root, "api", "backend")
@@ -168,7 +169,7 @@ func TestSegregateSkillsNoChangeCases(t *testing.T) {
 		addPoolSkill(t, root, "alpha")
 		addPoolSkill(t, root, "beta")
 		addLayer(t, root, "backend", format.Knowledge{
-			Format: 1, Skills: []string{"alpha"}, Agents: []string{"claude"},
+			Format: formatid.Legacy(1), Skills: []string{"alpha"}, Agents: []string{"claude"},
 			Expose: format.Expose{Documents: []string{}, Tools: []string{}},
 		}, map[string]string{"AGENTS.md": "# backend\n"})
 		setMainSkills(t, root, []string{"beta"})
@@ -251,7 +252,7 @@ func TestSegregateSkillsNoChangeCases(t *testing.T) {
 		t.Parallel()
 		r := newRunnerWithHome(t, true)
 		root := newProject(t, r, "")
-		setManifestFormat(t, root, 1)
+		setManifestFormat(t, root, formatid.Legacy(1))
 		_, err := ops.SegregateSkills(r, root, false, allowFile)
 		if !failure.Is(err, failure.CodeMigratePending) {
 			t.Errorf("error = %v, want E_MIGRATE_PENDING", err)
@@ -282,7 +283,7 @@ func TestSkillsAllWarningsOnAssign(t *testing.T) {
 		r := newRunnerWithHome(t, true)
 		root := newProject(t, r, "")
 		addLayer(t, root, "backend", format.Knowledge{
-			Format: 1, Skills: []string{}, Agents: []string{"claude"},
+			Format: formatid.Legacy(1), Skills: []string{}, Agents: []string{"claude"},
 			Expose: format.Expose{Documents: []string{}, Tools: []string{}},
 		}, map[string]string{})
 		source := filepath.Join(t.TempDir(), "known")
@@ -307,7 +308,7 @@ func TestSkillsAllWarningsOnAssign(t *testing.T) {
 		root2 := newProject(t, r, "")
 		setMainSkills(t, root2, []string{})
 		addLayer(t, root2, "backend", format.Knowledge{
-			Format: 1, Skills: []string{}, Agents: []string{"claude"},
+			Format: formatid.Legacy(1), Skills: []string{}, Agents: []string{"claude"},
 			Expose: format.Expose{Documents: []string{}, Tools: []string{}},
 		}, map[string]string{})
 		result2 := applyImport(t, r, root2, ops.ImportOptions{Source: source, From: "path", Into: "backend"})
@@ -320,7 +321,7 @@ func TestSkillsAllWarningsOnAssign(t *testing.T) {
 		r := newRunnerWithHome(t, true)
 		root := newProject(t, r, "")
 		addLayer(t, root, "backend", format.Knowledge{
-			Format: 1, Skills: []string{}, Agents: []string{"claude"},
+			Format: formatid.Legacy(1), Skills: []string{}, Agents: []string{"claude"},
 			Expose: format.Expose{Documents: []string{}, Tools: []string{}},
 		}, map[string]string{})
 		source := filepath.Join(t.TempDir(), "known")
@@ -336,7 +337,7 @@ func TestSkillsAllWarningsOnAssign(t *testing.T) {
 		r := newRunnerWithHome(t, true)
 		root := newProject(t, r, "")
 		addLayer(t, root, "backend", format.Knowledge{
-			Format: 1, Skills: []string{}, Agents: []string{"claude"},
+			Format: formatid.Legacy(1), Skills: []string{}, Agents: []string{"claude"},
 			Expose: format.Expose{Documents: []string{}, Tools: []string{}},
 		}, map[string]string{})
 		add, err := ops.AddSkill(r, ops.SkillAddOptions{
@@ -361,7 +362,7 @@ func TestSkillsAllWarningsOnAssign(t *testing.T) {
 		root3 := newProject(t, r, "")
 		setMainSkills(t, root3, []string{})
 		addLayer(t, root3, "backend", format.Knowledge{
-			Format: 1, Skills: []string{}, Agents: []string{"claude"},
+			Format: formatid.Legacy(1), Skills: []string{}, Agents: []string{"claude"},
 			Expose: format.Expose{Documents: []string{}, Tools: []string{}},
 		}, map[string]string{})
 		addExplicit, err := ops.AddSkill(r, ops.SkillAddOptions{
@@ -380,7 +381,7 @@ func TestSkillsAllWarningsOnAssign(t *testing.T) {
 		root := newProject(t, r, "")
 		addPoolSkill(t, root, "alpha")
 		addLayer(t, root, "backend", format.Knowledge{
-			Format: 1, Skills: []string{}, Agents: []string{"claude"},
+			Format: formatid.Legacy(1), Skills: []string{}, Agents: []string{"claude"},
 			Expose: format.Expose{Documents: []string{}, Tools: []string{}},
 		}, map[string]string{})
 		enabled, err := ops.SetSkillSelection(r, root, "backend", "alpha", true, allowFile)
@@ -403,7 +404,7 @@ func TestSkillsAllWarningsOnAssign(t *testing.T) {
 		addPoolSkill(t, root3, "gamma")
 		setMainSkills(t, root3, []string{})
 		addLayer(t, root3, "backend", format.Knowledge{
-			Format: 1, Skills: []string{}, Agents: []string{"claude"},
+			Format: formatid.Legacy(1), Skills: []string{}, Agents: []string{"claude"},
 			Expose: format.Expose{Documents: []string{}, Tools: []string{}},
 		}, map[string]string{})
 		enabledExplicit, err := ops.SetSkillSelection(r, root3, "backend", "gamma", true, allowFile)
@@ -419,7 +420,7 @@ func TestSkillsAllWarningsOnAssign(t *testing.T) {
 		r := newRunnerWithHome(t, true)
 		root, _ := newAgentProject(t, r)
 		addLayer(t, root, "backend", format.Knowledge{
-			Format: 1, Skills: []string{}, Agents: []string{"claude"},
+			Format: formatid.Legacy(1), Skills: []string{}, Agents: []string{"claude"},
 			Expose: format.Expose{Documents: []string{}, Tools: []string{}},
 		}, map[string]string{})
 		assigned, err := ops.AssignKnowledge(r, root, "api", "backend", allowFile)

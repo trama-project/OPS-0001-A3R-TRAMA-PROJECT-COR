@@ -128,7 +128,7 @@ func TestPullLoomNewerFormatLeavesTreeUntouched(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data = []byte(strings.Replace(string(data), `"format": 1`, `"format": 2`, 1))
+	data = []byte(strings.Replace(string(data), `"format": "cherenkov-1"`, `"format": "cherenkov-2"`, 1))
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -246,5 +246,43 @@ func TestPullLoomRemovedRepoUndoesMaterializations(t *testing.T) {
 	}
 	if info, err := os.Stat(clone); err != nil || !info.IsDir() {
 		t.Errorf("the clone was removed: %v", err)
+	}
+}
+
+func TestPullLoomUnknownFamilyLeavesTreeUntouched(t *testing.T) {
+	skipShort(t)
+	t.Parallel()
+	r := newRunnerWithHome(t, true)
+	root, _, other := pushedLoom(t, r)
+
+	path := filepath.Join(other, "knowledge/main/knowledge.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = []byte(strings.Replace(string(data), `"format": "cherenkov-1"`, `"format": "casimir-1"`, 1))
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	commitAndPush(t, r, other, "chore: unknown family")
+
+	loom := filepath.Join(root, "loom")
+	before := run(t, r, loom, "rev-parse", "HEAD")
+	beforeFile, err := os.ReadFile(filepath.Join(loom, "knowledge/main/knowledge.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = pullLoom(t, r, root)
+	requireFailure(t, err, failure.CodeFormatNewer, "error.format.family_unknown")
+	if got := run(t, r, loom, "rev-parse", "HEAD"); got != before {
+		t.Errorf("HEAD moved from %s to %s", before, got)
+	}
+	afterFile, err := os.ReadFile(filepath.Join(loom, "knowledge/main/knowledge.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(afterFile) != string(beforeFile) {
+		t.Error("the local knowledge.json changed before the format check")
 	}
 }

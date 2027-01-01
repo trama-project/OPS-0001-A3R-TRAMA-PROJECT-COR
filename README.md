@@ -44,6 +44,17 @@ removes only the block. The binary itself never edits profiles. See
 [Tab completion and help](docs/en/completion.md) (also
 [en español](README.es.md#instalación)).
 
+The installers can pin the release: `TRAMA_VERSION` (with or without a leading
+`v`), `TRAMA_FAMILY` (`cherenkov` or `legacy`) and `TRAMA_FORMATS`
+(comma-separated `type=version` pins for `loom`, `knowledge`, `mcp`, `pointer`,
+`state`, `ledger` and `config`). The newest release in the installer's release
+table that satisfies every pin is chosen; if none does, nothing is installed or
+changed. On Linux, the default `~/.local/bin` folder is added to the shell
+profile with a marked `# >>> trama path >>>` block when it is missing from
+`PATH` (uninstall keeps it); with `TRAMA_INSTALL_DIR` the profile is not edited
+and the command is printed instead. See
+[Getting started](docs/en/getting-started.md#2-install-trama).
+
 ## Five-minute start
 
 ```bash
@@ -71,6 +82,7 @@ trama agent :add --mode project claude
 - [JSON output](docs/en/json.md)
 - [Errors and warnings](docs/en/errors.md)
 - [Importing an old v0.0.0 instance](docs/en/import-and-migration.md)
+- [Upgrading to 2.0](docs/en/upgrading-to-2.0.md)
 - [Adopting an existing project](docs/en/adopting-existing-projects.md)
 - [Security](docs/en/security.md)
 

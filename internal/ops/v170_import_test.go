@@ -10,6 +10,7 @@ import (
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/driver"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formatid"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/materialize"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/mcp"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/ops"
@@ -137,7 +138,7 @@ func TestImportMCPDuplicateRows(t *testing.T) {
 			root := newProject(t, r, "")
 			if into != "main" {
 				addLayer(t, root, into, format.Knowledge{
-					Format: 1, Skills: []string{}, Agents: []string{"claude"},
+					Format: formatid.Legacy(1), Skills: []string{}, Agents: []string{"claude"},
 					Expose: format.Expose{Documents: []string{}, Tools: []string{}},
 				}, map[string]string{})
 			}
@@ -207,7 +208,7 @@ func TestImportMCPDestinationAndMainRows(t *testing.T) {
 			root := newProject(t, r, "")
 			if into != "main" {
 				addLayer(t, root, into, format.Knowledge{
-					Format: 1, Skills: []string{}, Agents: []string{"claude"},
+					Format: formatid.Legacy(1), Skills: []string{}, Agents: []string{"claude"},
 					Expose: format.Expose{Documents: []string{}, Tools: []string{}},
 				}, map[string]string{})
 			}
@@ -230,7 +231,7 @@ func TestImportMCPDestinationAndMainRows(t *testing.T) {
 			root := newProject(t, r, "")
 			if into != "main" {
 				addLayer(t, root, into, format.Knowledge{
-					Format: 1, Skills: []string{}, Agents: []string{"claude"},
+					Format: formatid.Legacy(1), Skills: []string{}, Agents: []string{"claude"},
 					Expose: format.Expose{Documents: []string{}, Tools: []string{}},
 				}, map[string]string{})
 			}
@@ -258,7 +259,7 @@ func TestImportMCPDestinationAndMainRows(t *testing.T) {
 		r := newRunnerWithHome(t, true)
 		root := newProject(t, r, "")
 		addLayer(t, root, "backend", format.Knowledge{
-			Format: 1, Skills: []string{}, Agents: []string{"claude"},
+			Format: formatid.Legacy(1), Skills: []string{}, Agents: []string{"claude"},
 			Expose: format.Expose{Documents: []string{}, Tools: []string{}},
 		}, map[string]string{})
 		write(t, filepath.Join(root, "loom"), "knowledge/main/mcp/srv.json",
@@ -284,7 +285,7 @@ func TestImportMCPDestinationAndMainRows(t *testing.T) {
 		write(t, filepath.Join(root, "loom"), "knowledge/main/mcp/srv.json",
 			`{"format":2,"type":"remote","url":"https://main.example.com/mcp"}`)
 		addLayer(t, root, "backend", format.Knowledge{
-			Format: 1, Skills: []string{}, Agents: []string{"claude"},
+			Format: formatid.Legacy(1), Skills: []string{}, Agents: []string{"claude"},
 			Expose: format.Expose{Documents: []string{}, Tools: []string{}},
 		}, map[string]string{})
 		assignKnowledge(t, root, "api", "backend")
@@ -334,7 +335,7 @@ func TestImportMCPTwoLayersFromCommonOrigin(t *testing.T) {
 	applyImport(t, r, root, ops.ImportOptions{Source: source, From: "path"})
 
 	addLayer(t, root, "backend", format.Knowledge{
-		Format: 1, Skills: []string{}, Agents: []string{"claude"},
+		Format: formatid.Legacy(1), Skills: []string{}, Agents: []string{"claude"},
 		Expose: format.Expose{Documents: []string{}, Tools: []string{}},
 	}, map[string]string{})
 	second := planImport(t, r, root, ops.ImportOptions{Source: source, From: "path", Into: "backend"})
@@ -358,7 +359,7 @@ func TestImportPermissionRows(t *testing.T) {
 			root := newProject(t, r, "")
 			if into != "main" {
 				addLayer(t, root, into, format.Knowledge{
-					Format: 1, Skills: []string{}, Agents: []string{"claude"},
+					Format: formatid.Legacy(1), Skills: []string{}, Agents: []string{"claude"},
 					Expose: format.Expose{Documents: []string{}, Tools: []string{}},
 				}, map[string]string{})
 			}

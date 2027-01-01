@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formatid"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/ops"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/store"
@@ -28,7 +29,7 @@ func backupFixture(t *testing.T, r gitx.Runner) (root string) {
 	if err := store.WriteJSON(manifestPath, manifest); err != nil {
 		t.Fatal(err)
 	}
-	pointer := format.Pointer{Format: 1, Loom: "https://github.com/x/loom"}
+	pointer := format.Pointer{Format: formatid.Legacy(1), Loom: "https://github.com/x/loom"}
 	pointerPath := filepath.Join(root, "repos", "api", ".trama-loomref.json")
 	if err := os.MkdirAll(filepath.Dir(pointerPath), 0o755); err != nil {
 		t.Fatal(err)
@@ -161,5 +162,72 @@ func TestRestoreBackup(t *testing.T) {
 		if string(readFile(t, path)) != string(before[path]) {
 			t.Errorf("%s was not restored", path)
 		}
+	}
+}
+
+func TestCreateBackupIncludesLedger(t *testing.T) {
+	t.Parallel()
+	r := newRunnerWithHome(t, true)
+	root := backupFixture(t, r)
+	ledgerRel := "knowledge/main/context/imported/ledger.json"
+	ledgerContent := `{"format":1,"entries":[{"path":"knowledge/main/AGENTS.md","source":"api","from":"repo","kind":"imported","sha256":"sha256:x","imported_at":"2026-12-02T10:00:00Z","trama":"1.2.1","status":"pending"}]}`
+	write(t, filepath.Join(root, "loom"), ledgerRel, ledgerContent)
+
+	result, err := ops.CreateBackup(r, root, time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("CreateBackup: %v", err)
+	}
+	if got := string(readFile(t, filepath.Join(result.Dir, "ledger.json"))); got != ledgerContent {
+		t.Errorf("ledger backup = %q", got)
+	}
+	var manifest ops.BackupManifest
+	if err := store.ReadJSON(filepath.Join(result.Dir, "manifest.json"), &manifest); err != nil {
+		t.Fatalf("backup manifest: %v", err)
+	}
+	found := false
+	for _, file := range manifest.Files {
+		if file.Source == "loom/"+ledgerRel && file.Backup == "ledger.json" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("manifest does not include the ledger: %+v", manifest.Files)
+	}
+}
+
+func TestRestoreLegacyBackupWithoutLedger(t *testing.T) {
+	t.Parallel()
+	r := newRunnerWithHome(t, true)
+	root := backupFixture(t, r)
+	result, err := ops.CreateBackup(r, root, time.Date(2026, 12, 31, 11, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("CreateBackup: %v", err)
+	}
+	var manifest ops.BackupManifest
+	if err := store.ReadJSON(filepath.Join(result.Dir, "manifest.json"), &manifest); err != nil {
+		t.Fatalf("backup manifest: %v", err)
+	}
+	// Simulate a backup created before the ledger was added to backups.
+	var legacy []ops.BackupFile
+	for _, file := range manifest.Files {
+		if file.Backup != "ledger.json" {
+			legacy = append(legacy, file)
+		}
+	}
+	manifest.Files = legacy
+	if err := store.WriteJSON(filepath.Join(result.Dir, "manifest.json"), manifest); err != nil {
+		t.Fatal(err)
+	}
+
+	statePath := filepath.Join(root, ".trama", "state.json")
+	before := readFile(t, statePath)
+	if err := os.WriteFile(statePath, []byte(`{"format":1,"createdWith":"broken"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ops.RestoreBackup(r, root, result.Dir); err != nil {
+		t.Fatalf("RestoreBackup legacy: %v", err)
+	}
+	if string(readFile(t, statePath)) != string(before) {
+		t.Error("state.json was not restored from a legacy backup")
 	}
 }

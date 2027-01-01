@@ -8,13 +8,14 @@ import (
 	"testing"
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formatid"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/store"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/urlnorm"
 )
 
 func validManifest() Manifest {
 	return Manifest{
-		Format: 1,
+		Format: formatid.ID{Family: "cherenkov", Version: 1},
 		Name:   "demo",
 		Repos: []Repo{{
 			Name:      "api",
@@ -35,7 +36,7 @@ func validManifest() Manifest {
 
 func validKnowledge() Knowledge {
 	return Knowledge{
-		Format: 1,
+		Format: formatid.ID{Family: "cherenkov", Version: 1},
 		Skills: []string{"*"},
 		Agents: []string{"claude", "opencode"},
 		Expose: Expose{
@@ -46,12 +47,12 @@ func validKnowledge() Knowledge {
 }
 
 func validPointer() Pointer {
-	return Pointer{Format: 1, Loom: "https://github.com/x/loom"}
+	return Pointer{Format: formatid.ID{Family: "cherenkov", Version: 1}, Loom: "https://github.com/x/loom"}
 }
 
 func validState() State {
 	return State{
-		Format:      1,
+		Format:      formatid.ID{Family: "cherenkov", Version: 1},
 		CreatedWith: "1.0.0",
 		Agents: map[string]AgentState{
 			"claude":   {Mode: "project"},
@@ -156,7 +157,7 @@ func TestRoundTrip(t *testing.T) {
 
 func TestManifestValidateWithFilePolicy(t *testing.T) {
 	manifest := Manifest{
-		Format: 1,
+		Format: formatid.ID{Family: "cherenkov", Version: 1},
 		Name:   "demo",
 		Repos: []Repo{
 			{Name: "api", URL: "file:///tmp/api.git", Branch: "main", Knowledge: "main"},
@@ -190,8 +191,8 @@ func TestManifestValidate(t *testing.T) {
 			s.Path = "sub/helper"
 			m.Skills["helper"] = s
 		}, "", ""},
-		{"format missing", func(m *Manifest) { m.Format = 0 }, failure.CodeFormatInvalid, "error.format.invalid"},
-		{"format newer", func(m *Manifest) { m.Format = 3 }, failure.CodeFormatNewer, "error.format.newer"},
+		{"format missing", func(m *Manifest) { m.Format = formatid.ID{} }, failure.CodeFormatInvalid, "error.format.invalid"},
+		{"format newer", func(m *Manifest) { m.Format = formatid.ID{Family: "cherenkov", Version: 2} }, failure.CodeFormatNewer, "error.format.newer"},
 		{"empty name", func(m *Manifest) { m.Name = "" }, failure.CodeFormatInvalid, "error.format.invalid"},
 		{"repo name parent", func(m *Manifest) { m.Repos[0].Name = ".." }, failure.CodeFormatInvalid, "error.format.invalid"},
 		{"repo name absolute", func(m *Manifest) { m.Repos[0].Name = "/abs" }, failure.CodeFormatInvalid, "error.format.invalid"},
@@ -268,7 +269,7 @@ func TestManifestValidate(t *testing.T) {
 
 func TestFormatNewerParams(t *testing.T) {
 	m := validManifest()
-	m.Format = 3
+	m.Format = formatid.ID{Family: "cherenkov", Version: 2}
 
 	err := m.Validate()
 	var ferr *failure.Error
@@ -278,11 +279,11 @@ func TestFormatNewerParams(t *testing.T) {
 	if ferr.Params["file"] != "loom.json" {
 		t.Errorf("file = %q, want loom.json", ferr.Params["file"])
 	}
-	if ferr.Params["found"] != "3" {
-		t.Errorf("found = %q, want 3", ferr.Params["found"])
+	if ferr.Params["found"] != "cherenkov-2" {
+		t.Errorf("found = %q, want cherenkov-2", ferr.Params["found"])
 	}
-	if ferr.Params["supported"] != "2" {
-		t.Errorf("supported = %q, want 2", ferr.Params["supported"])
+	if ferr.Params["supported"] != "cherenkov-1" {
+		t.Errorf("supported = %q, want cherenkov-1", ferr.Params["supported"])
 	}
 }
 
@@ -303,8 +304,8 @@ func TestKnowledgeValidate(t *testing.T) {
 		{"duplicate agent", func(k *Knowledge) { k.Agents = []string{"claude", "claude"} }, failure.CodeFormatInvalid, "error.format.invalid"},
 		{"expose parent", func(k *Knowledge) { k.Expose.Documents = []string{"../x"} }, failure.CodeFormatInvalid, "error.format.invalid"},
 		{"expose absolute", func(k *Knowledge) { k.Expose.Tools = []string{"/abs"} }, failure.CodeFormatInvalid, "error.format.invalid"},
-		{"format missing", func(k *Knowledge) { k.Format = 0 }, failure.CodeFormatInvalid, "error.format.invalid"},
-		{"format newer", func(k *Knowledge) { k.Format = 2 }, failure.CodeFormatNewer, "error.format.newer"},
+		{"format missing", func(k *Knowledge) { k.Format = formatid.ID{} }, failure.CodeFormatInvalid, "error.format.invalid"},
+		{"format newer", func(k *Knowledge) { k.Format = formatid.ID{Family: "cherenkov", Version: 2} }, failure.CodeFormatNewer, "error.format.newer"},
 	}
 
 	for _, tc := range cases {
@@ -334,8 +335,8 @@ func TestPointerValidate(t *testing.T) {
 		{"valid", func(*Pointer) {}, "", ""},
 		{"empty loom", func(p *Pointer) { p.Loom = "" }, failure.CodeFormatInvalid, "error.format.invalid"},
 		{"invalid loom", func(p *Pointer) { p.Loom = "http://github.com/x/loom" }, failure.CodeURLScheme, "error.url.scheme"},
-		{"format missing", func(p *Pointer) { p.Format = 0 }, failure.CodeFormatInvalid, "error.format.invalid"},
-		{"format newer", func(p *Pointer) { p.Format = 2 }, failure.CodeFormatNewer, "error.format.newer"},
+		{"format missing", func(p *Pointer) { p.Format = formatid.ID{} }, failure.CodeFormatInvalid, "error.format.invalid"},
+		{"format newer", func(p *Pointer) { p.Format = formatid.ID{Family: "cherenkov", Version: 2} }, failure.CodeFormatNewer, "error.format.newer"},
 	}
 
 	for _, tc := range cases {
@@ -356,7 +357,7 @@ func TestPointerValidate(t *testing.T) {
 }
 
 func TestPointerValidateWithFilePolicy(t *testing.T) {
-	pointer := Pointer{Format: 1, Loom: "file:///tmp/loom"}
+	pointer := Pointer{Format: formatid.ID{Family: "cherenkov", Version: 1}, Loom: "file:///tmp/loom"}
 	if err := pointer.Validate(); !failure.Is(err, failure.CodeURLScheme) {
 		t.Errorf("Validate with a file URL = %v, want E_URL_SCHEME", err)
 	}
@@ -385,8 +386,8 @@ func TestStateValidate(t *testing.T) {
 		{"empty kind", func(s *State) { s.Materialized[0].Kind = "" }, failure.CodeFormatInvalid, "error.format.invalid"},
 		{"exclude repo parent", func(s *State) { s.ExcludeBlocks[0].Repo = ".." }, failure.CodeFormatInvalid, "error.format.invalid"},
 		{"createdWith empty", func(s *State) { s.CreatedWith = "" }, failure.CodeFormatInvalid, "error.format.invalid"},
-		{"format missing", func(s *State) { s.Format = 0 }, failure.CodeFormatInvalid, "error.format.invalid"},
-		{"format newer", func(s *State) { s.Format = 2 }, failure.CodeFormatNewer, "error.format.newer"},
+		{"format missing", func(s *State) { s.Format = formatid.ID{} }, failure.CodeFormatInvalid, "error.format.invalid"},
+		{"format newer", func(s *State) { s.Format = formatid.ID{Family: "cherenkov", Version: 2} }, failure.CodeFormatNewer, "error.format.newer"},
 	}
 
 	for _, tc := range cases {
@@ -438,22 +439,22 @@ func TestManifestValidateLoom(t *testing.T) {
 
 func TestManifestNewerForOlderBinary(t *testing.T) {
 	old := SupportedManifestFormat
-	SupportedManifestFormat = 1
+	SupportedManifestFormat = formatid.ID{Family: "cherenkov", Version: 1}
 	defer func() { SupportedManifestFormat = old }()
 
 	manifest := validManifest()
-	manifest.Format = 2
+	manifest.Format = formatid.ID{Family: "cherenkov", Version: 2}
 	err := manifest.Validate()
 	requireFailure(t, err, failure.CodeFormatNewer, "error.format.newer")
 }
 
 func TestManifestFormatOneRejectsLayer(t *testing.T) {
 	manifest := validManifest()
-	manifest.Format = 1
+	manifest.Format = formatid.Legacy(1)
 	manifest.Repos[0].Knowledge = "backend"
 	requireFailure(t, manifest.Validate(), failure.CodeFormatInvalid, "error.format.invalid")
 
-	manifest.Format = 2
+	manifest.Format = formatid.Legacy(2)
 	if err := manifest.Validate(); err != nil {
 		t.Fatalf("format 2 with a layer = %v", err)
 	}

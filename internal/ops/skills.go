@@ -224,6 +224,8 @@ func AddSkill(r gitx.Runner, opts SkillAddOptions) (SkillAddResult, error) {
 	if !selectsAll(knowledge.Skills) && !containsString(knowledge.Skills, name) {
 		knowledge.Skills = append(knowledge.Skills, name)
 	}
+	manifest.Format = format.SupportedManifestFormat
+	knowledge.Format = format.SupportedKnowledgeFormat
 	if err := knowledge.Validate(); err != nil {
 		return SkillAddResult{}, err
 	}
@@ -425,6 +427,7 @@ func UpdateSkill(r gitx.Runner, opts SkillUpdateOptions) (SkillUpdateResult, err
 	}
 
 	manifest.Skills[opts.ID] = entry
+	manifest.Format = format.SupportedManifestFormat
 	if err := manifest.ValidateWith(opts.URLPolicy); err != nil {
 		return result, err
 	}
@@ -540,6 +543,7 @@ func RemoveSkill(r gitx.Runner, root, id string, policy urlnorm.Policy) (SkillRe
 	}
 
 	delete(manifest.Skills, id)
+	manifest.Format = format.SupportedManifestFormat
 	if err := store.WriteJSON(filepath.Join(loom, "loom.json"), manifest); err != nil {
 		return SkillRemoveResult{ID: id, Warnings: warnings}, err
 	}
@@ -568,6 +572,7 @@ func RemoveSkill(r gitx.Runner, root, id string, policy urlnorm.Policy) (SkillRe
 			continue
 		}
 		knowledge.Skills = kept
+		knowledge.Format = format.SupportedKnowledgeFormat
 		if err := knowledge.Validate(); err != nil {
 			return SkillRemoveResult{ID: id, Warnings: warnings}, err
 		}

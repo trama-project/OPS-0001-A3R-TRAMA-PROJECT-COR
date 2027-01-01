@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formatid"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/linkfs"
 )
 
@@ -26,8 +27,8 @@ const (
 	TypeRemote = "remote"
 )
 
-// SupportedFormat is the only canonical format understood by 1.3.
-const SupportedFormat = 2
+// SupportedFormat is the canonical format understood by this binary.
+var SupportedFormat = formatid.ID{Family: "cherenkov", Version: 1}
 
 // LoomToken is the reserved reference that is resolved to the absolute loom
 // path when a local server is materialized. It is only valid in command and
@@ -52,13 +53,14 @@ var (
 // stored in the JSON.
 type Definition struct {
 	Name     string                     `json:"-"`
-	Format   int                        `json:"format"`
+	Format   formatid.ID                `json:"format"`
 	Type     string                     `json:"type"`
 	Command  string                     `json:"command,omitempty"`
 	Args     []string                   `json:"args,omitempty"`
 	Env      map[string]string          `json:"env,omitempty"`
 	URL      string                     `json:"url,omitempty"`
 	Headers  map[string]string          `json:"headers,omitempty"`
+	OAuth    json.RawMessage            `json:"oauth,omitempty"`
 	OS       []string                   `json:"os,omitempty"`
 	Claude   map[string]json.RawMessage `json:"claude,omitempty"`
 	OpenCode map[string]json.RawMessage `json:"opencode,omitempty"`
@@ -67,10 +69,14 @@ type Definition struct {
 // Invalid is one canonical file that was skipped.
 type Invalid struct {
 	Name   string
+	File   string
 	Reason string
 	// MigrationPending marks a format-1 file with a concrete repos list. It
 	// must not be materialized: the user has to create a layer and migrate.
 	MigrationPending bool
+	// Code and Params carry an import notice code instead of W_MCP_INVALID.
+	Code   string
+	Params map[string]string
 }
 
 // MigrationPendingError reports a format-1 definition whose repos list names
@@ -105,13 +111,13 @@ type Confirmer func(TrustRequest) (bool, error)
 // for project :migrate without materializing the server.
 func dropLegacyRepos(data []byte) ([]byte, error) {
 	var header struct {
-		Format int             `json:"format"`
+		Format formatid.ID     `json:"format"`
 		Repos  json.RawMessage `json:"repos"`
 	}
 	if err := json.Unmarshal(data, &header); err != nil {
 		return nil, invalidReason(err)
 	}
-	if header.Format != 1 || len(header.Repos) == 0 {
+	if header.Format.Family != "" || header.Format.Version != 1 || len(header.Repos) == 0 {
 		return data, nil
 	}
 	var repos []string
@@ -153,6 +159,10 @@ func Parse(data []byte) (Definition, error) {
 }
 
 func invalidReason(err error) error {
+	var formatErr *formatid.InvalidError
+	if errors.As(err, &formatErr) {
+		return fmt.Errorf("invalid value for %q", "format")
+	}
 	var typeErr *json.UnmarshalTypeError
 	if errors.As(err, &typeErr) {
 		return fmt.Errorf("invalid value for %q", typeErr.Field)
@@ -162,19 +172,19 @@ func invalidReason(err error) error {
 
 // Validate checks the type-specific fields, the references and the repo list.
 func (d *Definition) Validate() error {
-	if d.Format <= 0 {
+	if d.Format.IsZero() {
 		return errors.New("missing format")
 	}
-	if d.Format > SupportedFormat {
-		return fmt.Errorf("unsupported format %d", d.Format)
+	if !formatid.KnownFamily(d.Format.Family) || formatid.Compare(d.Format, SupportedFormat) > 0 {
+		return fmt.Errorf("unsupported format %s", d.Format.String())
 	}
 	if err := validateOS(d.OS); err != nil {
 		return err
 	}
 	switch d.Type {
 	case TypeLocal:
-		if d.URL != "" || len(d.Headers) > 0 {
-			return errors.New("a local server cannot have url or headers")
+		if d.URL != "" || len(d.Headers) > 0 || len(bytes.TrimSpace(d.OAuth)) > 0 {
+			return errors.New("a local server cannot have url, headers or oauth")
 		}
 		if strings.TrimSpace(d.Command) == "" || hasControl(d.Command) {
 			return errors.New("missing command")
@@ -182,6 +192,9 @@ func (d *Definition) Validate() error {
 		for _, arg := range d.Args {
 			if hasControl(arg) {
 				return errors.New("invalid argument")
+			}
+			if _, err := scanRefNames(arg, true); err != nil {
+				return errors.New("invalid argument reference")
 			}
 		}
 		if err := validateRefs(d.Env); err != nil {
@@ -194,8 +207,13 @@ func (d *Definition) Validate() error {
 		if err := validateURL(d.URL); err != nil {
 			return err
 		}
-		if err := validateRefs(d.Headers); err != nil {
+		if err := validateHeaders(d.Headers); err != nil {
 			return err
+		}
+		if len(bytes.TrimSpace(d.OAuth)) > 0 {
+			if _, err := parseCommonOAuth(d.OAuth); err != nil {
+				return err
+			}
 		}
 	default:
 		return fmt.Errorf("invalid type %q", d.Type)
@@ -236,7 +254,11 @@ func validateOverrides(agent string, values map[string]json.RawMessage) error {
 		}
 		switch key {
 		case "timeout":
-			if err := validateTimeout(raw); err != nil {
+			if agent == "opencode" {
+				if err := validateOpenCodeTimeout(raw); err != nil {
+					return err
+				}
+			} else if err := validateTimeoutNumber(raw); err != nil {
 				return err
 			}
 		case "enabled", "disabled":
@@ -252,7 +274,7 @@ func validateOverrides(agent string, values map[string]json.RawMessage) error {
 	return nil
 }
 
-func validateTimeout(raw json.RawMessage) error {
+func validateTimeoutNumber(raw json.RawMessage) error {
 	if isJSONNull(raw) {
 		return errors.New("override \"timeout\" must be a number")
 	}
@@ -264,6 +286,36 @@ func validateTimeout(raw json.RawMessage) error {
 		return errors.New("override \"timeout\" must not be negative")
 	}
 	return nil
+}
+
+func validateOpenCodeTimeout(raw json.RawMessage) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return errors.New("override \"timeout\" must be a number or an object")
+	}
+	if trimmed[0] == '{' {
+		var object map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &object); err != nil {
+			return errors.New("override \"timeout\" must be a number or an object")
+		}
+		if len(object) == 0 {
+			return errors.New("override \"timeout\" object must have at least one of startup, catalog or execution")
+		}
+		for key, value := range object {
+			if key != "startup" && key != "catalog" && key != "execution" {
+				return fmt.Errorf("override \"timeout\" has unknown field %q", key)
+			}
+			if isJSONNull(value) {
+				return fmt.Errorf("override \"timeout\" %s must be a positive integer", key)
+			}
+			var number int
+			if err := json.Unmarshal(value, &number); err != nil || number <= 0 {
+				return fmt.Errorf("override \"timeout\" %s must be a positive integer", key)
+			}
+		}
+		return nil
+	}
+	return validateTimeoutNumber(raw)
 }
 
 func validateBool(raw json.RawMessage) error {
@@ -298,6 +350,14 @@ func validateOAuth(raw json.RawMessage) error {
 			if key == "" || hasControl(key) {
 				return errors.New("invalid oauth key")
 			}
+			if key == "callbackPort" {
+				if number, ok := item.(float64); ok {
+					if number != float64(int(number)) {
+						return fmt.Errorf("oauth value for %q must be an integer", key)
+					}
+					continue
+				}
+			}
 			text, ok := item.(string)
 			if !ok {
 				return fmt.Errorf("oauth value for %q must be a string", key)
@@ -305,6 +365,18 @@ func validateOAuth(raw json.RawMessage) error {
 			if key == "scope" {
 				if hasControl(text) {
 					return errors.New("invalid oauth scope")
+				}
+				continue
+			}
+			if key == "authServerMetadataUrl" || key == "auth_server_metadata_url" {
+				if isRef(text) {
+					if name, _ := RefName(text); name == LoomRef {
+						return fmt.Errorf("%s is only allowed in command and args", LoomToken)
+					}
+					continue
+				}
+				if err := validateMetadataURL(text, true); err != nil {
+					return fmt.Errorf("oauth value for %q must be a ${NAME} reference or a clean literal https URL", key)
 				}
 				continue
 			}
@@ -371,6 +443,28 @@ func validateRefs(values map[string]string) error {
 	return nil
 }
 
+func validateHeaders(values map[string]string) error {
+	for key, value := range values {
+		if key == "" || hasControl(key) {
+			return errors.New("invalid header name")
+		}
+		rest := value
+		if strings.HasPrefix(value, "Bearer ") {
+			rest = strings.TrimPrefix(value, "Bearer ")
+		}
+		if !isRef(rest) {
+			if strings.Contains(value, "${") {
+				return fmt.Errorf("header %q is not a ${NAME} reference", key)
+			}
+			return fmt.Errorf("header %q has a literal value; only ${NAME} references are allowed", key)
+		}
+		if name, _ := RefName(rest); name == LoomRef {
+			return fmt.Errorf("%s is only allowed in command and args", LoomToken)
+		}
+	}
+	return nil
+}
+
 // IsRef reports whether value is exactly one ${NAME} reference.
 func IsRef(value string) bool { return isRef(value) }
 
@@ -384,26 +478,137 @@ func RefName(value string) (string, bool) {
 	return match[1], true
 }
 
+// commonOAuth is the parsed common oauth block of a remote server.
+type commonOAuth struct {
+	ClientID              string
+	HasClientID           bool
+	Scope                 string
+	HasScope              bool
+	CallbackPort          int
+	HasCallbackPort       bool
+	AuthServerMetadataURL string
+	HasAuthServerMetadata bool
+}
+
+func parseCommonOAuth(raw json.RawMessage) (commonOAuth, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return commonOAuth{}, errors.New("oauth must be an object")
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &object); err != nil {
+		return commonOAuth{}, errors.New("oauth must be an object")
+	}
+	var out commonOAuth
+	for key, value := range object {
+		switch key {
+		case "clientId":
+			var text string
+			if err := json.Unmarshal(value, &text); err != nil || hasControl(text) || strings.Contains(text, "${") {
+				return commonOAuth{}, errors.New("oauth clientId must be a literal string")
+			}
+			out.ClientID, out.HasClientID = text, true
+		case "scope":
+			var text string
+			if err := json.Unmarshal(value, &text); err != nil || hasControl(text) || strings.Contains(text, "${") {
+				return commonOAuth{}, errors.New("oauth scope must be a literal string")
+			}
+			out.Scope, out.HasScope = text, true
+		case "callbackPort":
+			var number int
+			if err := json.Unmarshal(value, &number); err != nil || number < 1 || number > 65535 {
+				return commonOAuth{}, errors.New("oauth callbackPort must be an integer between 1 and 65535")
+			}
+			out.CallbackPort, out.HasCallbackPort = number, true
+		case "authServerMetadataUrl":
+			var text string
+			if err := json.Unmarshal(value, &text); err != nil || hasControl(text) || strings.Contains(text, "${") {
+				return commonOAuth{}, errors.New("oauth authServerMetadataUrl must be a literal https URL")
+			}
+			if err := validateMetadataURL(text, false); err != nil {
+				return commonOAuth{}, errors.New("oauth authServerMetadataUrl must be a literal https URL")
+			}
+			out.AuthServerMetadataURL, out.HasAuthServerMetadata = text, true
+		default:
+			return commonOAuth{}, fmt.Errorf("unknown oauth field %q", key)
+		}
+	}
+	return out, nil
+}
+
 // References returns the sorted unique variables any part of the definition
 // needs, without their values.
 func (d Definition) References() []string {
 	seen := map[string]bool{}
-	for _, values := range []map[string]string{d.Env, d.Headers} {
-		for _, value := range values {
-			if name, ok := RefName(value); ok {
-				seen[name] = true
-			}
+	add := func(name string) {
+		if name != "" && name != LoomRef {
+			seen[name] = true
 		}
 	}
-	for _, name := range urlRefs(d.URL) {
-		seen[name] = true
+	for _, value := range d.Env {
+		if name, ok := RefName(value); ok {
+			add(name)
+		}
 	}
-	names := make([]string, 0, len(seen))
+	for _, value := range d.Headers {
+		names, _ := scanRefNames(value, false)
+		for _, name := range names {
+			add(name)
+		}
+	}
+	for _, name := range d.argsRefs() {
+		add(name)
+	}
+	names, _ := scanRefNames(d.URL, false)
+	for _, name := range names {
+		add(name)
+	}
+	out := make([]string, 0, len(seen))
 	for name := range seen {
-		names = append(names, name)
+		out = append(out, name)
 	}
-	sort.Strings(names)
-	return names
+	sort.Strings(out)
+	return out
+}
+
+func (d Definition) argsRefs() []string {
+	var out []string
+	for _, arg := range d.Args {
+		names, _ := scanRefNames(arg, true)
+		out = append(out, names...)
+	}
+	return out
+}
+
+// OpenCodeUsesAuthServerMetadata reports whether the oauth block OpenCode
+// receives (the override if present, otherwise the common one) carries
+// authServerMetadataUrl.
+func (d Definition) OpenCodeUsesAuthServerMetadata() bool {
+	if raw, ok := d.OpenCode["oauth"]; ok {
+		var object map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &object); err != nil {
+			return false
+		}
+		_, camel := object["authServerMetadataUrl"]
+		_, snake := object["auth_server_metadata_url"]
+		return camel || snake
+	}
+	if len(bytes.TrimSpace(d.OAuth)) > 0 {
+		common, err := parseCommonOAuth(d.OAuth)
+		return err == nil && common.HasAuthServerMetadata
+	}
+	return false
+}
+
+// OpenCodeTimeoutIsObject reports whether the opencode timeout override is an
+// object instead of a number.
+func (d Definition) OpenCodeTimeoutIsObject() bool {
+	raw, ok := d.OpenCode["timeout"]
+	if !ok {
+		return false
+	}
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) > 0 && trimmed[0] == '{'
 }
 
 // TrustHash is the personal approval of a local server: type, command, args and
@@ -474,9 +679,7 @@ func hasLoomToken(values []string) bool {
 
 // Marshal renders one canonical file with its final newline.
 func Marshal(d Definition) ([]byte, error) {
-	if d.Format == 0 {
-		d.Format = SupportedFormat
-	}
+	d.Format = SupportedFormat
 	data, err := json.MarshalIndent(d, "", "  ")
 	if err != nil {
 		return nil, err
@@ -502,7 +705,7 @@ func Load(dir string) ([]Definition, []Invalid, error) {
 		}
 		name := strings.TrimSuffix(entry.Name(), path.Ext(entry.Name()))
 		if !format.SafeName(name) {
-			invalid = append(invalid, Invalid{Name: entry.Name(), Reason: "invalid server name"})
+			invalid = append(invalid, Invalid{Name: entry.Name(), File: entry.Name(), Reason: "invalid server name"})
 			continue
 		}
 		info, err := os.Lstat(filepath.Join(dir, entry.Name()))
@@ -511,12 +714,12 @@ func Load(dir string) ([]Definition, []Invalid, error) {
 		}
 		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
 		if err != nil {
-			invalid = append(invalid, Invalid{Name: name, Reason: "unreadable file"})
+			invalid = append(invalid, Invalid{Name: name, File: entry.Name(), Reason: "unreadable file"})
 			continue
 		}
 		def, err := Parse(data)
 		if err != nil {
-			invalid = append(invalid, Invalid{Name: name, Reason: err.Error(), MigrationPending: IsMigrationPending(err)})
+			invalid = append(invalid, Invalid{Name: name, File: entry.Name(), Reason: err.Error(), MigrationPending: IsMigrationPending(err)})
 			continue
 		}
 		def.Name = name
@@ -525,61 +728,6 @@ func Load(dir string) ([]Definition, []Invalid, error) {
 	sort.Slice(defs, func(i, j int) bool { return defs[i].Name < defs[j].Name })
 	sort.Slice(invalid, func(i, j int) bool { return invalid[i].Name < invalid[j].Name })
 	return defs, invalid, nil
-}
-
-// HasLiteralSecret reports whether data has a literal value in env or headers,
-// or literal credentials in its URL. It is the check loom :push applies; it
-// never prints the value.
-func HasLiteralSecret(data []byte) bool {
-	var loose struct {
-		Env      map[string]string          `json:"env"`
-		Headers  map[string]string          `json:"headers"`
-		URL      string                     `json:"url"`
-		Claude   map[string]json.RawMessage `json:"claude"`
-		OpenCode map[string]json.RawMessage `json:"opencode"`
-	}
-	if err := json.Unmarshal(data, &loose); err != nil {
-		return false
-	}
-	for _, values := range []map[string]string{loose.Env, loose.Headers} {
-		for _, value := range values {
-			if !isRef(value) {
-				return true
-			}
-		}
-	}
-	if hasLiteralUserinfo(loose.URL) {
-		return true
-	}
-	return hasLiteralOverrideSecret(loose.OpenCode)
-}
-
-// hasLiteralOverrideSecret reports a literal oauth text value inside an
-// opencode override. scope may be literal; everything else must be a reference.
-func hasLiteralOverrideSecret(overrides map[string]json.RawMessage) bool {
-	raw, ok := overrides["oauth"]
-	if !ok {
-		return false
-	}
-	var value any
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return false
-	}
-	switch typed := value.(type) {
-	case string:
-		return !isRef(typed)
-	case map[string]any:
-		for key, item := range typed {
-			if key == "scope" {
-				continue
-			}
-			text, ok := item.(string)
-			if ok && !isRef(text) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // HasMCPRoot reports whether an OpenCode JSON document has an mcp section.
@@ -610,19 +758,6 @@ func StripOpenCodeMCP(data []byte) ([]byte, bool, error) {
 	return append(out, '\n'), true, nil
 }
 
-func hasLiteralUserinfo(raw string) bool {
-	_, _, userinfo, has := splitURL(raw)
-	if !has {
-		return false
-	}
-	for _, part := range strings.SplitN(userinfo, ":", 2) {
-		if !isRef(part) {
-			return true
-		}
-	}
-	return false
-}
-
 // splitURL returns scheme, host and userinfo of an http(s) URL without using
 // net/url, which rejects unescaped ${NAME}.
 func splitURL(raw string) (scheme, host, userinfo string, hasUser bool) {
@@ -646,41 +781,57 @@ func splitURL(raw string) (scheme, host, userinfo string, hasUser bool) {
 }
 
 func validateURL(raw string) error {
-	scheme, host, userinfo, hasUser := splitURL(raw)
-	if scheme == "" || host == "" {
-		return errors.New("missing or invalid url")
-	}
-	if scheme != "http" && scheme != "https" {
-		return fmt.Errorf("unsupported url scheme %q", scheme)
-	}
-	if hasControl(raw) || strings.ContainsAny(host, " \t") {
+	if hasControl(raw) {
 		return errors.New("invalid url")
 	}
-	if hasUser {
-		for _, part := range strings.SplitN(userinfo, ":", 2) {
-			if name, ok := RefName(part); ok && name == LoomRef {
-				return fmt.Errorf("%s is only allowed in command and args", LoomToken)
+	if strings.Contains(raw, LoomToken) {
+		return fmt.Errorf("%s is only allowed in command and args", LoomToken)
+	}
+	if _, err := scanRefNames(raw, false); err != nil {
+		return errors.New("invalid url reference")
+	}
+	startsRef := false
+	if strings.HasPrefix(raw, "${") {
+		if end := strings.IndexByte(raw, '}'); end > 0 {
+			startsRef = true
+			rest := raw[end+1:]
+			if rest != "" && rest[0] != '/' && rest[0] != '?' && rest[0] != ':' {
+				return errors.New("invalid url")
 			}
-			if !isRef(part) {
-				return errors.New("url credentials must be ${NAME} references")
+		}
+	}
+	if !startsRef {
+		scheme, host, _, _ := splitURL(raw)
+		if scheme == "" || host == "" {
+			return errors.New("missing or invalid url")
+		}
+		if scheme != "http" && scheme != "https" {
+			return fmt.Errorf("unsupported url scheme %q", scheme)
+		}
+		if strings.ContainsAny(host, " \t") {
+			return errors.New("invalid url")
+		}
+	}
+	if idx := strings.Index(raw, "://"); idx > 0 {
+		rest := raw[idx+3:]
+		end := strings.IndexAny(rest, "/?#")
+		authority := rest
+		if end >= 0 {
+			authority = rest[:end]
+		}
+		if at := strings.LastIndex(authority, "@"); at >= 0 {
+			userinfo := authority[:at]
+			for _, part := range strings.SplitN(userinfo, ":", 2) {
+				if name, ok := RefName(part); ok && name == LoomRef {
+					return fmt.Errorf("%s is only allowed in command and args", LoomToken)
+				}
+				if !isRef(part) {
+					return errors.New("url credentials must be ${NAME} references")
+				}
 			}
 		}
 	}
 	return nil
-}
-
-func urlRefs(raw string) []string {
-	_, _, userinfo, has := splitURL(raw)
-	if !has {
-		return nil
-	}
-	var refs []string
-	for _, part := range strings.SplitN(userinfo, ":", 2) {
-		if name, ok := RefName(part); ok {
-			refs = append(refs, name)
-		}
-	}
-	return refs
 }
 
 func hasControl(s string) bool {

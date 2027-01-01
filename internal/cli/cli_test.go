@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -21,7 +22,6 @@ import (
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/guard"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/i18n"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/linkfs"
-	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/migrate"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/ops"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/store"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/ui"
@@ -376,16 +376,28 @@ func TestPendingMigrationsBlockWrites(t *testing.T) {
 	}
 	t.Chdir(project.Root)
 
-	registry := migrate.NewRegistry()
-	for _, kind := range []string{
-		migrate.KindState, migrate.KindManifest, migrate.KindKnowledge, migrate.KindPointer,
+	// Put the three project files of the fresh project back to legacy format 1.
+	for _, rel := range []string{
+		".trama/state.json", "loom/loom.json", "loom/knowledge/main/knowledge.json",
 	} {
-		registry.SetSupported(kind, 2)
+		path := filepath.Join(project.Root, filepath.FromSlash(rel))
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		doc["format"] = 1
+		out, err := json.MarshalIndent(doc, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, append(out, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	// The manifest already ships at format 2; ask for 3 so it is pending too.
-	registry.SetSupported(migrate.KindManifest, 3)
-	restore := migrate.SetDefault(registry)
-	defer restore()
 
 	run := func(args ...string) (string, string, int) {
 		var stdout, stderr bytes.Buffer
@@ -406,23 +418,20 @@ func TestPendingMigrationsBlockWrites(t *testing.T) {
 		t.Errorf("project :doctor = %q/%q/%d, want pending findings", stdout, stderr, code)
 	}
 
-	stdout, stderr, code = run("repo", ":list")
-	if code != 0 || stderr != "" || stdout != line(i18n.T("en", "cli.repo.list.empty", nil)) {
-		t.Errorf("repo :list = %q/%q/%d, want no block", stdout, stderr, code)
-	}
-
 	statePath := filepath.Join(project.Root, ".trama", "state.json")
 	manifestPath := filepath.Join(project.Root, "loom", "loom.json")
 	knowledgePath := filepath.Join(project.Root, "loom", "knowledge", "main", "knowledge.json")
 	files := strings.Join([]string{
-		statePath + " (1->2)",
-		manifestPath + " (2->3)",
-		knowledgePath + " (1->2)",
+		statePath + " (-1->cherenkov-1)",
+		manifestPath + " (-1->cherenkov-1)",
+		knowledgePath + " (-1->cherenkov-1)",
 	}, ", ")
-	stdout, stderr, code = run("repo", ":fetch")
 	wantErr := errLine(i18n.T("en", "error.migrate.pending", map[string]string{"files": files}))
-	if stdout != "" || stderr != wantErr || code != 1 {
-		t.Errorf("repo :fetch = %q/%q/%d, want /%q/1", stdout, stderr, code, wantErr)
+	for _, args := range [][]string{{"repo", ":list"}, {"repo", ":fetch"}} {
+		stdout, stderr, code = run(args...)
+		if stdout != "" || stderr != wantErr || code != 1 {
+			t.Errorf("%v = %q/%q/%d, want /%q/1", args, stdout, stderr, code, wantErr)
+		}
 	}
 }
 
@@ -1403,8 +1412,8 @@ func TestConfigReason(t *testing.T) {
 		},
 		{
 			name: "newer format",
-			err:  failure.New(failure.CodeFormatNewer, "error.format.newer", map[string]string{"found": "2", "supported": "1"}),
-			want: i18n.T("en", "cli.config.reason.format_newer", map[string]string{"found": "2", "supported": "1"}),
+			err:  failure.New(failure.CodeFormatNewer, "error.format.newer", map[string]string{"found": "-2", "supported": "-1"}),
+			want: i18n.T("en", "cli.config.reason.format_newer", map[string]string{"found": "-2", "supported": "-1"}),
 		},
 		{
 			name: "store read",
@@ -1445,7 +1454,7 @@ func TestConfigLoadIgnored(t *testing.T) {
 		},
 		{
 			name:         "newer format",
-			content:      `{"format":2,"lang":"es"}`,
+			content:      `{"format":"cherenkov-2","lang":"es"}`,
 			reasonKey:    "error.format.newer",
 			writeErrCode: failure.CodeFormatNewer,
 			writeErrKey:  "error.format.newer",
@@ -1477,7 +1486,7 @@ func TestConfigLoadIgnored(t *testing.T) {
 			var reasonParams map[string]string
 			if tc.reasonKey == "error.format.newer" {
 				reasonKey = "cli.config.reason.format_newer"
-				reasonParams = map[string]string{"found": "2", "supported": "1"}
+				reasonParams = map[string]string{"found": "cherenkov-2", "supported": "cherenkov-1"}
 			}
 			reason := i18n.T("en", reasonKey, reasonParams)
 			warning := warnLine(i18n.T("en", "cli.config.ignored", map[string]string{
@@ -1517,8 +1526,8 @@ func TestConfigLoadIgnored(t *testing.T) {
 			out, errOut, code = run("config", ":lang", "en")
 			writeParams := map[string]string{"file": path}
 			if tc.writeErrKey == "error.format.newer" {
-				writeParams["found"] = "2"
-				writeParams["supported"] = "1"
+				writeParams["found"] = "cherenkov-2"
+				writeParams["supported"] = "cherenkov-1"
 			}
 			wantErr := errLine(i18n.T("en", tc.writeErrKey, writeParams))
 			if out != "" || errOut != warning+wantErr || code != 1 {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formatid"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/guard"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/ops"
@@ -262,7 +263,7 @@ func TestAddRepoPointerForeign(t *testing.T) {
 	clone := filepath.Join(root, "repos", "api")
 	run(t, r, root, "clone", "--", url, clone)
 	other := guard.New(r, clone)
-	if _, _, err := other.WritePointer(format.Pointer{Format: 1, Loom: "https://github.com/x/other"}); err != nil {
+	if _, _, err := other.WritePointer(format.Pointer{Format: formatid.Legacy(1), Loom: "https://github.com/x/other"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := other.CommitPointer(guard.SubjectAdd); err != nil {
@@ -509,7 +510,7 @@ func TestRemoveRepoPointerForeign(t *testing.T) {
 	run(t, r, root, "clone", "--", url, clone)
 
 	other := guard.New(r, clone)
-	if _, _, err := other.WritePointer(format.Pointer{Format: 1, Loom: "https://github.com/x/other"}); err != nil {
+	if _, _, err := other.WritePointer(format.Pointer{Format: formatid.Legacy(1), Loom: "https://github.com/x/other"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := other.CommitPointer(guard.SubjectAdd); err != nil {

@@ -54,7 +54,7 @@ and reports the new list of `main` plus the skills each repository stops
 receiving. `--dry-run` shows the plan without writing. An explicit `main`, or a
 loom without extra layers, is left unchanged. A layer with `"*"` contributes no
 explicit names and is reported with `W_KNOWLEDGE_LAYER_SKILLS_ALL`; that layer
-keeps receiving the whole pool. `skill :segregate` requires format 2.
+keeps receiving the whole pool. `skill :segregate` requires a manifest format that supports layers (format 2 or `cherenkov-1`; format 1 is refused until it is migrated).
 
 ## Project mode
 
@@ -70,11 +70,13 @@ change a layer) re-materialize, so the index is always current. `:new` and
 
 ## MCP servers
 
-Since format 2 the canonical file has no `repos`: `knowledge/main/mcp/` reaches
-every repository and `knowledge/<k>/mcp/` reaches only the repositories assigned
-to `<k>`. Project mode receives only `main`. `trama project :migrate` drops a
-format-1 filter that is missing or `["*"]`; a concrete list stops with
-`E_MIGRATION_MCP_REPOS`, asking you to create a layer, move the file and retry.
+The canonical MCP file has had no `repos` since format 2 (and `cherenkov-1`
+keeps that shape): `knowledge/main/mcp/` reaches every repository and
+`knowledge/<k>/mcp/` reaches only the repositories assigned to `<k>`. Project
+mode receives only `main`. `trama project :migrate` drops a format-1 filter that
+is missing or `["*"]` and upgrades the file to `cherenkov-1`; a concrete list
+stops with `E_MIGRATION_MCP_REPOS`, asking you to create a layer, move the file
+and retry.
 
 ## Commands
 
@@ -91,9 +93,12 @@ trama skill :segregate
 trama knowledge :import --from path --into "backend" ./knowledge-v0
 ```
 
-`loom.json` is now `format: 2`. An older Trama refuses it with
-`E_FORMAT_NEWER`; `project :migrate` upgrades a 1.x loom (only the format number;
-every repository already names `main`).
+All Trama files now use `"format": "cherenkov-1"`. A 1.x loom (`-1` or `-2`) is
+still read; `project :migrate` upgrades it in one command (a format-1
+`loom.json` goes through `-2` to `cherenkov-1`; every repository already names
+`main`). Trama 1.7.0 does not understand Cherenkov and answers "invalid format"
+(`E_FORMAT_INVALID`), so update every team member to 2.0 before pulling a
+migrated loom.
 
 ## What this is not
 

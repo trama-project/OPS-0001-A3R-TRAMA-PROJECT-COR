@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formatid"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/guard"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/ops"
@@ -18,7 +19,7 @@ func joinWithRepo(t *testing.T, r gitx.Runner) (root, api, loom string) {
 	api = newBare(t, r, "api")
 	loom = newLoomRemote(t, r, "demo", []format.Repo{
 		{Name: "api", URL: fileURL(api), Branch: "main", Knowledge: "main"},
-	}, 1)
+	}, formatid.Legacy(1))
 	result, err := ops.JoinProject(r, ops.JoinProjectOptions{
 		URL:       fileURL(loom),
 		Dir:       t.TempDir(),
@@ -133,7 +134,7 @@ func TestCheckReposNewerFormatIsInvalid(t *testing.T) {
 	t.Parallel()
 	r := newRunnerWithHome(t, true)
 	root, api, _ := joinWithRepo(t, r)
-	pushPointerRaw(t, r, api, `{"format":2,"loom":"https://github.com/x/loom"}`)
+	pushPointerRaw(t, r, api, `{"format":"cherenkov-2","loom":"https://github.com/x/loom"}`)
 
 	result, err := checkRepos(t, r, root)
 	if err != nil {

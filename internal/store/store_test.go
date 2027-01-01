@@ -8,11 +8,12 @@ import (
 	"testing"
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formatid"
 )
 
 type sample struct {
-	Format int    `json:"format"`
-	Name   string `json:"name"`
+	Format formatid.ID `json:"format"`
+	Name   string      `json:"name"`
 }
 
 func requireFailure(t *testing.T, err error, code, key string) {
@@ -44,7 +45,7 @@ func TestReadJSON(t *testing.T) {
 	if err := ReadJSON(path, &got); err != nil {
 		t.Fatalf("ReadJSON: %v", err)
 	}
-	if got != (sample{Format: 1, Name: "x"}) {
+	if got != (sample{Format: formatid.Legacy(1), Name: "x"}) {
 		t.Errorf("decoded = %#v", got)
 	}
 }
@@ -153,7 +154,7 @@ func TestReadFormatted(t *testing.T) {
 			}
 
 			var got sample
-			requireFailure(t, ReadFormatted(path, 1, &got), tc.code, tc.key)
+			requireFailure(t, ReadFormatted(path, formatid.Legacy(1), &got), tc.code, tc.key)
 		})
 	}
 
@@ -162,14 +163,14 @@ func TestReadFormatted(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got sample
-	if err := ReadFormatted(path, 1, &got); err != nil {
+	if err := ReadFormatted(path, formatid.Legacy(1), &got); err != nil {
 		t.Fatalf("ReadFormatted: %v", err)
 	}
-	if got != (sample{Format: 1, Name: "x"}) {
+	if got != (sample{Format: formatid.Legacy(1), Name: "x"}) {
 		t.Errorf("decoded = %#v", got)
 	}
 
-	requireFailure(t, ReadFormatted(filepath.Join(dir, "missing.json"), 1, &sample{}),
+	requireFailure(t, ReadFormatted(filepath.Join(dir, "missing.json"), formatid.Legacy(1), &sample{}),
 		failure.CodeStoreNotFound, "error.store.not_found")
 }
 
@@ -179,12 +180,12 @@ func TestReadFormattedNewerParams(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := ReadFormatted(path, 1, &sample{})
+	err := ReadFormatted(path, formatid.Legacy(1), &sample{})
 	var ferr *failure.Error
 	if !errors.As(err, &ferr) {
 		t.Fatalf("error = %v, want *failure.Error", err)
 	}
-	if ferr.Params["found"] != "3" || ferr.Params["supported"] != "1" {
+	if ferr.Params["found"] != "-3" || ferr.Params["supported"] != "-1" {
 		t.Errorf("params = %v", ferr.Params)
 	}
 }
@@ -193,7 +194,7 @@ func TestWriteJSON(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "loom.json")
 
-	first := sample{Format: 1, Name: "first"}
+	first := sample{Format: formatid.Legacy(1), Name: "first"}
 	if err := WriteJSON(path, first); err != nil {
 		t.Fatalf("WriteJSON: %v", err)
 	}
@@ -215,7 +216,7 @@ func TestWriteJSON(t *testing.T) {
 		t.Errorf("decoded = %#v, want %#v", got, first)
 	}
 
-	second := sample{Format: 1, Name: "second"}
+	second := sample{Format: formatid.Legacy(1), Name: "second"}
 	if err := WriteJSON(path, second); err != nil {
 		t.Fatalf("WriteJSON over existing: %v", err)
 	}
@@ -239,7 +240,7 @@ func TestWriteJSONRenameFailure(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "loom.json")
 
-	if err := WriteJSON(path, sample{Format: 1, Name: "original"}); err != nil {
+	if err := WriteJSON(path, sample{Format: formatid.Legacy(1), Name: "original"}); err != nil {
 		t.Fatalf("WriteJSON: %v", err)
 	}
 	before, err := os.ReadFile(path)
@@ -251,7 +252,7 @@ func TestWriteJSONRenameFailure(t *testing.T) {
 	renameFile = func(string, string) error { return errors.New("rename failed") }
 	defer func() { renameFile = originalRename }()
 
-	requireFailure(t, WriteJSON(path, sample{Format: 1, Name: "new"}),
+	requireFailure(t, WriteJSON(path, sample{Format: formatid.Legacy(1), Name: "new"}),
 		failure.CodeStoreWrite, "error.store.write")
 
 	after, err := os.ReadFile(path)
@@ -273,6 +274,6 @@ func TestWriteJSONRenameFailure(t *testing.T) {
 
 func TestWriteJSONMissingDirectory(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "missing", "loom.json")
-	requireFailure(t, WriteJSON(path, sample{Format: 1, Name: "x"}),
+	requireFailure(t, WriteJSON(path, sample{Format: formatid.Legacy(1), Name: "x"}),
 		failure.CodeStoreWrite, "error.store.write")
 }

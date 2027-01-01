@@ -4,6 +4,259 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - unreleased
+
+Trama 2.0 reads formats as a family plus a version and writes
+`"format": "cherenkov-1"` in all seven file types: `loom.json`,
+`knowledge.json` of every knowledge layer, canonical MCP files, pointers,
+`state.json`, the import ledger and the global configuration. It adds
+`mcp :add`, `mcp :show` and `mcp :remove` (including registry `server.json`),
+MCP references in `args` and `url`, common `oauth` and OpenCode `timeout`
+translation, installer release and format pins, and safer migrations. See the
+upgrade guide: [Upgrading to 2.0](docs/en/upgrading-to-2.0.md)
+([en español](docs/es/upgrading-to-2.0.md)).
+
+### Breaking changes
+
+- Every Trama file now uses the family-plus-version format, and Trama 2.0
+  writes only `cherenkov-1` in all seven file types. Trama 1.7.0 does not
+  understand Cherenkov and answers "invalid format" (`E_FORMAT_INVALID`), so
+  the whole team must update to 2.0 before pulling a migrated loom. There is no
+  backward migration.
+- Old numeric formats are still read: `project :doctor` and `project :status`
+  warn and exit 0, while every other project command stops with
+  `E_MIGRATE_PENDING` in text and `--json` (including read-only commands),
+  except `loom :pull`, `loom :push` (which only warns), `project :join`,
+  `project :migrate`, `help`, `--version`, `config` and completion. `loom :pull`
+  and `project :join` work on an old loom and write `state.json` in
+  `cherenkov-1` without rewriting the loom or pointers.
+- A format-1 MCP definition with a concrete `repos` list cannot be migrated
+  automatically: `project :migrate` stops with `E_MIGRATION_MCP_REPOS` and asks
+  to create a knowledge layer, move the file to `knowledge/<layer>/mcp/` and
+  retry. An MCP definition with a `${` in `args` that is not a `${NAME}`
+  reference gets `W_MCP_ARGS_REF` and may be invalid after migration until its
+  arguments are fixed.
+
+### Added
+
+- `mcp :add`, `mcp :show` and `mcp :remove`. `mcp :add` reads a JSON/JSONC block
+  from stdin, a terminal paste or `--file` (regular, at most 1 MiB; UTF-8,
+  UTF-16 LE/BE with BOM, CRLF/CR, Markdown fences and JSONC), accepts full
+  (`mcpServers`, `servers`, `mcp`, `mcp.servers`), fragment and unnamed single
+  forms (`--name`), rejects duplicate keys and unsupported fields (`cwd`
+  suggests the full path in `args` or a variable), converts `env`/`headers`/`args`/`url` to canonical references
+  (preserving existing references, avoiding collisions and reserved names),
+  strips defaults into non-secret suggestions, rejects recognizable literal
+  secrets without showing values, strips `cmd /c npx|pnpm|yarn`, and writes only
+  `knowledge/<layer>/mcp/<name>.json` exclusively with `E_MCP_EXISTS` for any
+  existing name (also case-only or damaged). It reports the detected form,
+  servers, variables (defined or missing, where used, suggested) with a Bash or
+  PowerShell command to define each missing variable, `W_MCP_VAR_CLAUDE_EMPTY`
+  for remote credential variables, and the next command. `mcp :show` reports
+  each layer's path, canonical definition (secrets masked with `***`), systems,
+  repos, trust, opt-out, variables and Claude/OpenCode translations, reporting
+  invalid files by reason only. `mcp :remove` removes a regular file after
+  confirmation (unique layer without `--knowledge`; links, folders and
+  multi-layer names are refused; `--json` cancels). New codes
+  `E_MCP_EXISTS`, `E_MCP_INPUT`, `E_MCP_FORM`, `E_MCP_FIELD`, `E_MCP_SECRET`,
+  `E_MCP_NAME`, `E_MCP_AMBIGUOUS`, `E_MCP_NOT_REGULAR` and
+  `W_MCP_VAR_CLAUDE_EMPTY`; docs, help, completion and JSON output updated.
+- `mcp :add` reads registry `server.json` files: accepted schema versions
+  `2025-09-16`, `2025-09-29`, `2025-10-11`, `2025-10-17` and `2025-12-11`
+  (missing `$schema` assumes `2025-12-11` and says so), rejects `2025-07-09`
+  snake_case, other/newer versions, drafts, invalid `$schema` URLs and
+  snake_case keys without `$schema` with `E_MCP_SCHEMA`, ignores metadata,
+  validates used field types and converts npm (stdio) packages to
+  `npx -y <package>@<version>` (including `-p`/`--package` binary form,
+  `runtimeArguments` restrictions and `-y`/duplicate checks) and
+  `streamable-http` remotes with `url`/`headers`. Non-usable options (`mcpb`,
+  `pypi`, `oci`, `nuget`, npm with other transport, `sse`, …) are listed as
+  omitted by type; several usable options are listed and asked on a terminal
+  (error listing them without a terminal or with `--json`, never chosen
+  silently); names derive from the part of `name` after `/` unless `--name`
+  is passed. Variables `{x}` become `${NAME}` (env collisions/reserved
+  names, `Bearer {x}`/`{x}`/whole-header headers, fixed/placeholder/named
+  arguments, URL substitutions, choices, non-secret suggestions, `isRepeated`
+  reported once and `HasLiteralSecret` on final bytes); optional variables
+  are asked on a terminal (`Include <name>? [y/N]`, default no) and otherwise
+  omitted and listed, while URL variables and variables of included templates
+  are included without asking. Output and `--json` add the chosen/omitted
+  options, derived name, assumed schema version, omitted optionals and
+  repeatable arguments. New codes `E_MCP_SCHEMA` and `E_MCP_OPTION`; docs, help
+  and JSON updated.
+- MCP definitions support `${NAME}` references in `args` and anywhere in
+  `url` (including a URL starting with `${NAME}` followed by nothing, `/`, `?`,
+  `:` or `://`), `Bearer ${NAME}` in `headers`, sorted unique `References()`
+  across `env`, `headers`, `args` and `url`, and a common remote `oauth` block
+  (`clientId`, `scope`, `callbackPort`, `authServerMetadataUrl`) translated for
+  Claude Code (`scopes`, camelCase) and OpenCode (V2 snake_case, V1 without
+  `authServerMetadataUrl` with `W_MCP_OPTION_UNSUPPORTED`). The metadata URL
+  must be a clean literal `https://` URL without userinfo or sensitive
+  query/fragment parameters with literal values; in `opencode.oauth` a clean
+  literal `authServerMetadataUrl`/`auth_server_metadata_url` is also accepted
+  alongside `${NAME}`. `opencode.oauth`
+  still replaces the common block and V2 translates `clientId`, `clientSecret`,
+  `callbackPort`, `redirectUri` and `authServerMetadataUrl`; `callbackPort` may
+  be an integer. OpenCode `timeout` accepts a number or a `startup`/`catalog`/
+  `execution` object and is translated per layout (V2 expands a positive number
+  and omits `0`; V1 keeps numbers and picks `catalog`, `startup` or `execution`
+  from an object with `W_MCP_OPTION_UNSUPPORTED`). OpenCode now also translates
+  references in `args` and `url` (`{env:NAME}`).
+- MCP materialization (including `project :link`, `agent :add`, `mcp
+  :enable/:disable`, `loom :pull` and `--json`) warns `W_MCP_VAR_MISSING`
+  (`name`, `var`) for each undefined reference of a server reaching an active
+  agent, checking presence only without blocking or duplicates; `project :doctor`
+  keeps its single finding. `W_MCP_OPTION_UNSUPPORTED` (`name`, `option`) is
+  reported only for an active OpenCode 1.x agent.
+- `knowledge :import` improves MCP conversion: `Bearer ` headers (also a
+  lowercase `bearer ` prefix, written as `Bearer `) keep the prefix
+  (`Bearer ${X}` / `Bearer {env:X}` → `Bearer ${X}`, literal → `Bearer
+  ${SERVER_KEY}`); `${env:X}` and `{env:X}` convert only as the whole value or
+  after `Bearer ` in `env`/`headers` and in position in `args`/`url`; bare
+  `Name: value` arguments are headers only when `Name` matches
+  `^[A-Za-z][A-Za-z0-9-]*$`, while `--header X`, `--header=X`, `-H X` and
+  `-H=X` are handled explicitly and other arguments are left untouched;
+  defaults `${X:-value}` become `${X}` with `W_IMPORT_MCP_DEFAULT` (value
+  discarded and never shown); literal secrets in `args` and URL query/fragment
+  become references and are always caught before reaching the loom;
+  SSE/WebSocket, `cwd`, `envFile`, `inputs`, `headersHelper` and `${input:…}`
+  omit the server with `W_IMPORT_MCP_SKIPPED` (for `cwd`, suggesting the full
+  path in `args` or a variable); `timeout`, `enabled`/`disabled` and `oauth`
+  map to overrides or the common block. `oauth` becomes common when it only
+  has valid literal common keys (`clientId` optional); a Claude source never
+  writes `opencode.oauth` (invalid/empty blocks are dropped, non-common fields
+  omitted with `W_IMPORT_MCP_FIELD`), while an OpenCode source keeps a clean
+  literal `authServerMetadataUrl` in its fallback override. Unknown fields warn
+  `W_IMPORT_MCP_FIELD` with field names only. Imported definitions always pass
+  the push secret check.
+- `project :migrate` (also `--dry-run`) warns `W_MCP_ARGS_REF` (`name`, `path`)
+  for each pending MCP whose `args` contains a `${` that does not open a
+  `${NAME}` reference, without showing the argument or blocking migration.
+- `project :migrate` now checks every pending pointer (ownership, links,
+  repository state and git identity) before writing anything or taking a
+  backup. Migrated pointers and files are kept when a later pointer commit
+  fails, uncommitted pointers are restored, nothing is published, and
+  `E_MIGRATE_FAILED` reports `confirmed`, `pending` and `backup` with the
+  `trama loom :push` + `trama project :migrate` remedy.
+- `project :migrate` pushes every committed pointer after committing all of
+  them. A failed push keeps the commit, warns `W_PUSH_FAILED` with the
+  repository name (also in `--json` via `params.repo`), continues with the other
+  repositories and exits 0. Push-skipped warnings from `project :migrate` also
+  name the repository. A rerun of `project :migrate` only retries repositories
+  that have an unpushed migration pointer commit (or a migration subject in
+  `HEAD` when there is no upstream), reporting skipped or failed pushes with
+  the repository name; it does this only while something is still pending
+  migration, and with nothing left to migrate it reports up to date and pushes
+  nothing. It does nothing for other unpushed commits.
+- Pending migrations detect the `knowledge.json` of every knowledge layer and
+  the import ledger (`kind: ledger`); a broken JSON file names its path. The
+  migration backup includes the ledger as `ledger.json`, while older backups
+  without it still restore and prune.
+- Installers can pin the release and formats. `TRAMA_VERSION` accepts
+  `N.N.N` or `vN.N.N` (any case of the leading `v`, optional `-[0-9A-Za-z.]+`
+  suffix, surrounding spaces ignored) and fixes the `vv1.7.0` double-`v` bug;
+  empty or `latest` installs the latest. `TRAMA_FAMILY` accepts `cherenkov` or
+  `legacy`; `TRAMA_FORMATS` accepts comma-separated `type=version` pins for
+  `loom`, `knowledge`, `mcp`, `pointer`, `state`, `ledger` and `config`
+  (`N`, `-N` or `<family>-N`, empty entries ignored). Both scripts share the
+  same release table between `# >>> trama release table >>>` and
+  `# <<< trama release table <<<`; tests check the tables match, the last row
+  matches every supported format and the first `CHANGELOG.md` section, and
+  `CONTRIBUTING.md` tells each release to add its row. All pins are validated
+  and resolved before asking, downloading or writing anything; a family or
+  format pin chooses the newest matching release and prints its version and
+  formats, and with `TRAMA_VERSION` too that version must be in the table and
+  satisfy the pins (the error shows what it writes). Impossible or invalid pins
+  change nothing; a failed download names the version and says nothing was
+  installed. The resolved version drives tab-completion gating, and
+  `TRAMA_DOWNLOAD_BASE` still overrides the URL.
+- Linux installer PATH setup: when the install folder is not in `PATH`, the
+  default `~/.local/bin` gets a marked `# >>> trama path >>>` /
+  `# <<< trama path <<<` block at the end of the shell profile (`~/.bashrc`,
+  the same `.zshrc` as completion, or `conf.d/trama-path.fish`), independently
+  of `TRAMA_COMPLETION` and without asking, then prints the `source` command.
+  It never duplicates the block and skips profiles with an active `.local/bin`
+  PATH line; incomplete markers, unwritable or foreign profiles, `/nix/store`
+  links, immutable profiles, `sudo` and unsupported shells warn and show the
+  command without blocking the installation. With `TRAMA_INSTALL_DIR` the
+  profile is not edited and the exact command is printed (`.bashrc`, `.zshrc`
+  or `fish_add_path`); `--uninstall` keeps the PATH block and says so. On
+  Windows, `TRAMA_INSTALL_DIR` not already in the user PATH prints (without
+  running it) a PowerShell 5.1 command that adds it without duplicates and
+  preserving `%VAR%` references (`DoNotExpandEnvironmentNames`, `ExpandString`).
+
+### Changed
+
+- Formats are now family plus version (`internal/formatid`): the historic
+  numeric formats stay numbers on disk (`2`, `1`) and are displayed as `-1`,
+  `-2`, while a named family is written and displayed as `<family>-<version>`
+  (for example `cherenkov-1`). A number `<= 0`, `null` or a missing key means no
+  format; any other shape is invalid, including quoted numbers such as `"1"`.
+  A well-formed text of an unknown family stops every path with
+  `E_FORMAT_NEWER` and the new `error.format.family_unknown` message (with
+  `file`, `found`, `family` and `supported`), asking to update Trama. Migration
+  registries accept only immediate successors (next version of the same family
+  or version 1 of the family whose predecessor is the source) and reject jumps
+  and duplicates. All displayed formats use the text form, and
+  `project :migrate --json` returns `from` and `to` as strings.
+- Trama now writes only `cherenkov-1` in all seven file types (`loom.json`,
+  `knowledge.json`, canonical MCP files, pointers, `state.json`, the import
+  ledger and the global configuration) and registers the `cherenkov` family
+  after the numeric one. New migrations move the last numeric format to
+  `cherenkov-1` (`loom.json` and MCP keep `-1 → -2` first; knowledge, pointer,
+  state, ledger and config go `-1 → cherenkov-1`). The Cherenkov step changes
+  only the top-level `format` value using `json.Decoder` positions: every other
+  byte stays intact (key order, indentation, unescaped `&` and `<`, numbers and
+  final newline, also after `-1 → -2`); with repeated or case-variant `format`
+  keys it changes the last matching key Go reads. MCP `-1` with a concrete
+  `repos` list still stops with `E_MIGRATION_MCP_REPOS`.
+- One `project :migrate` upgrades 1.0.0, 1.2.0 and 1.7.0 projects, including
+  the global configuration (`kind: config`, copied to `config.json.bak`, outside
+  the project backup, counted in `migrated`, ignored when missing, damaged or of
+  an unknown family, and `W_CONFIG_WRITE_FAILED` on write failure without
+  undoing the project migration). Rerunning it on a migrated project reports up
+  to date without writing, backing up or committing. A backup taken before a
+  migration still restores byte for byte and keeps its integer `manifest.json`.
+- New keys `error.migrate.pending_pull` (a current pointer with a pending
+  `loom.json`) and `error.migrate.pointer_remote` (`project :migrate` finds a
+  current pointer on `@{u}` with `git fetch`/`git show`, except `--dry-run`)
+  ask to pull or publish the loom and repeat. `cherenkov-2` is newer
+  (`error.format.newer`) and an unknown family such as `casimir-1` gives
+  `error.format.family_unknown`. `config.Load` keeps strict decoding after the
+  in-memory migration, and `config :lang` writes `cherenkov-1` with
+  `config.json.bak`.
+
+### Fixed
+
+- `loom :push` now refuses a changed MCP file it cannot review — invalid JSON,
+  a duplicate key in any object, root not an object, unknown top-level field,
+  wrong type in any known field, override key not allowed, or `oauth` with an
+  unknown field or wrong type — with `E_FORMAT_INVALID` naming its relative path
+  and never showing values, instead of publishing an invalid file without a
+  secret check. It also detects literal secrets in sensitive `args`
+  (`--name=value`, `--name value`, `NAME=value`), `--header`/`-H` headers
+  (separate or with `=`; bare `Name: value` only for `^[A-Za-z][A-Za-z0-9-]*$`),
+  `Bearer <literal>`, literal URL passwords, sensitive query/fragment
+  parameters and a sensitive `authServerMetadataUrl`/`auth_server_metadata_url`.
+  Empty values, `true`, `false`, `none`, `${NAME}`, `Bearer ${NAME}` and
+  references-only values are not secrets. Nothing is committed.
+- A damaged canonical MCP file (unreadable or without a valid `format`) is no
+  longer a pending migration: `:link`, `:doctor`, `loom :pull`, `mcp :list` and
+  `project :migrate` continue with `W_MCP_INVALID` (`mcp.invalid` finding in
+  doctor) naming its relative path (`loom/knowledge/<layer>/mcp/<name>.json`),
+  plus the server name and reason, and its materialization is removed. A newer
+  format still stops.
+- P26 in `mcp :add` only: a sensitive `NAME=value` or `--flag=value` argument
+  whose value (without a leading `Bearer `) has spaces, `; & | < >`, a line
+  break, a backtick or `$(` is preserved whole only when the part before the
+  first separator is non-empty and a reference or `true`/`false`/`none`, and
+  the rest has no literal secret (value/flag detectors, URL credentials,
+  `Bearer <literal>`, `-H`/`--header` line) and no `=` followed by a literal
+  value; otherwise it is rejected with `E_MCP_SECRET` without showing the
+  value, asking for the `${NAME}` reference when the prefix is empty or literal
+  and saying the argument mixes a variable with other literal values when the
+  prefix is already a reference (`knowledge :import` unchanged).
+
 ## [1.7.0] - 2026-12-18
 
 Imports legacy v0.0.0 adapters into the target layer and adds a command to
@@ -185,7 +438,7 @@ Installers can enable tab completion with consent (ADR0004 [V2], SPEC 0.9.0).
   modes and blocking checks. SPEC 0.9.0 (§6.7, §14, M16) and ADR0004 [V2] and
   [V3].
 
-## [1.5.2] - unreleased
+## [1.5.2] - 2026-12-18
 
 Fixes tab completion in PowerShell 5.1/7, bash, zsh and fish.
 

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
+  "name": "ai.agentapigate/bluesky-substack-social-newsletter-scraper-api-mcp",
+  "description": "Live Bluesky & Substack posts, newsletters & profiles in <15KB MCP. $0/mo ($9 PAYG or x402 USDC).",
+  "title": "AgentAPIGate \u2014 Bluesky & Substack Posts, Authors & Feeds MCP (<15KB, $9 PAYG)",
+  "version": "1.3.1",
+  "websiteUrl": "https://agentapigate.ai",
+  "icons": [
+    {
+      "src": "https://agentapigate.ai/icon.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": [
+        "any"
+      ]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://mcp.agentapigate.ai/mcp"
+    }
+  ]
+}

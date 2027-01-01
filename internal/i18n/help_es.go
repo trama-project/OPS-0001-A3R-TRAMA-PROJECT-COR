@@ -47,7 +47,7 @@ var helpEs = map[string]string{
 
 	"help.topic.layers.body":     "knowledge/main/ es la base que siempre aplica. Un repositorio puede sumar una capa mediante repos[].knowledge; esa capa añade instrucciones, comandos, subagentes, servidores MCP y su propia selección de skills encima de main.\nSi un nombre existe en main y en la capa, gana la capa. Las skills y expose son la unión.\nUsa knowledge :new, knowledge :assign, knowledge :list y knowledge :remove para gestionar capas; project :doctor informa knowledge.shadowed.",
 	"help.topic.layers.docs":     "knowledge-layers.md",
-	"help.topic.mcp.body":        "Hay un archivo canónico por servidor en knowledge/<capa>/mcp/<nombre>.json (formato 2, sin campo repos).\nUn servidor en knowledge/main/mcp/ llega a todos los repositorios; uno en knowledge/<capa>/mcp/ llega solo a los repositorios asignados a esa capa. El modo project recibe solo main.\nproject :migrate quita un filtro heredado repos [\"*\"] y se detiene con E_MIGRATION_MCP_REPOS si hay una lista concreta; usa mcp :list, mcp :enable y mcp :disable.",
+	"help.topic.mcp.body":        "Hay un archivo canónico por servidor en knowledge/<capa>/mcp/<nombre>.json (formato cherenkov-1, sin campo repos).\nUn servidor en knowledge/main/mcp/ llega a todos los repositorios; uno en knowledge/<capa>/mcp/ llega solo a los repositorios asignados a esa capa. El modo project recibe solo main.\nAñade servidores con mcp :add, inspecciónalos con mcp :show, bórralos con mcp :remove y gestiónalos con mcp :list, mcp :enable y mcp :disable.\nproject :migrate quita un filtro heredado repos [\"*\"] y se detiene con E_MIGRATION_MCP_REPOS si hay una lista concreta.",
 	"help.topic.mcp.docs":        "mcp.md",
 	"help.topic.completion.body": "Ejecuta trama config :completion <shell> (powershell, bash, zsh o fish) y carga el script impreso desde el perfil de tu shell. Trama nunca edita perfiles.\nEl script llama al comando oculto trama __complete <palabras...>, que completa sujetos, acciones, modificadores, valores enumerados, nombres del proyecto (repos, skills, capas, agentes, servidores MCP, builtins) y rutas nativas.\nEn bash y zsh, -? y /? pueden expandirse por el globbing de rutas; prefiere --help o entrecomilla el alias.",
 	"help.topic.completion.docs": "completion.md",
@@ -84,7 +84,7 @@ var helpEs = map[string]string{
 	"help.examples.project.doctor": "trama project :doctor\ntrama --json project :doctor",
 	"help.related.project.doctor":  "project :status, project :migrate, project :builtins",
 
-	"help.long.project.migrate":        "Hace copia de seguridad de los archivos del proyecto y aplica las migraciones de formato pendientes a estado, manifest, conocimiento, definiciones MCP y punteros, y re-materializa. Exige un loom limpio y no atrasado respecto a origin.",
+	"help.long.project.migrate":        "Hace copia de seguridad de los archivos del proyecto y aplica las migraciones de formato pendientes a estado, manifest, conocimiento, definiciones MCP, punteros, el registro de importaciones y la configuración global, y re-materializa. Exige un loom limpio y no atrasado respecto a origin.",
 	"help.mod.project.migrate.dry-run": "Muestra el plan de migración sin crear copia ni escribir nada.",
 	"help.examples.project.migrate":    "trama project :migrate\ntrama project :migrate --dry-run",
 	"help.related.project.migrate":     "loom :push, loom :pull, project :status",
@@ -238,6 +238,29 @@ var helpEs = map[string]string{
 	"help.arg.knowledge.remove":      "Nombre de la capa de conocimiento a borrar.",
 	"help.examples.knowledge.remove": "trama knowledge :remove backend\ntrama --json knowledge :remove backend",
 	"help.related.knowledge.remove":  "knowledge :new, knowledge :assign",
+
+	"help.action.mcp.add":    "definir un servidor MCP a partir de un bloque pegado o un archivo",
+	"help.action.mcp.show":   "mostrar la definición, variables y traducciones de un servidor",
+	"help.action.mcp.remove": "borrar un servidor MCP tras confirmar",
+
+	"help.long.mcp.add":          "Lee un bloque JSON o JSONC (de stdin, pegado o con --file) o un server.json del registro MCP, lo convierte al formato canónico con referencias a variables y escribe knowledge/<capa>/mcp/<nombre>.json sin tocar archivos de agentes, estado ni confianza. server.json admite las versiones de esquema 2025-09-16 a 2025-12-11, paquetes npm (stdio) como npx y remotos streamable-http; con terminal pregunta qué opción usar y qué variables opcionales incluir.",
+	"help.mod.mcp.add.file":      "Leer el bloque de este archivo en lugar de stdin.",
+	"help.mod.mcp.add.name":      "Nombre para un único servidor sin nombre, reemplazar el nombre del único servidor del bloque o sustituir el nombre derivado de server.json.",
+	"help.mod.mcp.add.knowledge": "Capa de conocimiento que recibe el servidor.",
+	"help.mod.mcp.add.dry-run":   "Hacer todo excepto escribir, y mostrar la definición saneada.",
+	"help.examples.mcp.add":      "trama mcp :add --file readme.md --name db\ntrama mcp :add --file server.json\ntrama mcp :add --knowledge backend --dry-run",
+	"help.related.mcp.add":       "mcp :show, mcp :remove, knowledge :import",
+
+	"help.long.mcp.show":     "Muestra cada capa que tiene un servidor MCP con su ruta, definición canónica (secretos enmascarados), sistemas, repositorios, confianza, baja personal, variables y traducciones para Claude Code y OpenCode. Nunca escribe nada.",
+	"help.arg.mcp.show":      "Nombre del servidor MCP a mostrar.",
+	"help.examples.mcp.show": "trama mcp :show db\ntrama --json mcp :show db",
+	"help.related.mcp.show":  "mcp :add, mcp :list, mcp :disable",
+
+	"help.long.mcp.remove":          "Borra un archivo canónico de servidor MCP tras confirmar. Sin --knowledge solo se borra si exactamente una capa lo tiene; también se puede borrar un archivo dañado, pero se rechazan enlaces y carpetas.",
+	"help.arg.mcp.remove":           "Nombre del servidor MCP a borrar.",
+	"help.mod.mcp.remove.knowledge": "Capa de conocimiento que tiene el servidor, cuando hay varias.",
+	"help.examples.mcp.remove":      "trama mcp :remove db\ntrama mcp :remove --knowledge backend db",
+	"help.related.mcp.remove":       "mcp :add, mcp :show, mcp :list",
 
 	"help.long.mcp.list":     "Lista los servidores MCP canónicos con capa, repositorios efectivos, comando o URL, referencias, confianza, baja personal y agentes que los reciben.",
 	"help.examples.mcp.list": "trama mcp :list\ntrama --json mcp :list",

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formatid"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/i18n"
 )
 
@@ -37,8 +38,8 @@ func pendingMigrationMessage(root string) string {
 	return i18n.T("en", "cli.project.status.migration_pending", map[string]string{
 		"path":      filepath.Join(root, "loom", "loom.json"),
 		"kind":      "loom",
-		"found":     "1",
-		"supported": "2",
+		"found":     "-1",
+		"supported": "cherenkov-1",
 	})
 }
 
@@ -68,8 +69,8 @@ func TestLoomPushWithPendingMigrationBreaksCycle(t *testing.T) {
 	if stdout, stderr, code := run("project", ":migrate"); code != 0 {
 		t.Fatalf("project :migrate = %q/%q/%d", stdout, stderr, code)
 	}
-	if got := fileFormatOf(t, filepath.Join(loom, "loom.json")); got != 2 {
-		t.Fatalf("loom.json format = %d, want 2", got)
+	if got := fileFormatOf(t, filepath.Join(loom, "loom.json")); got != (formatid.ID{Family: "cherenkov", Version: 1}) {
+		t.Fatalf("loom.json format = %s, want cherenkov-1", got)
 	}
 
 	if stdout, stderr, code := run("loom", ":push"); code != 0 || stderr != "" {

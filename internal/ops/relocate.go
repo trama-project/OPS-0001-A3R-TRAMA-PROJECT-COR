@@ -241,6 +241,7 @@ func RelocateRepo(r gitx.Runner, opts RepoRelocateOptions) (RepoRelocateResult, 
 		result.Clone = true
 	}
 	manifest.Repos[index].URL = opts.URL
+	manifest.Format = format.SupportedManifestFormat
 	if err := manifest.ValidateWith(opts.URLPolicy); err != nil {
 		return result, err
 	}

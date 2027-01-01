@@ -10,6 +10,7 @@ import (
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formatid"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/store"
 )
@@ -101,7 +102,7 @@ func writeFile(t *testing.T, dir, name, content string) {
 }
 
 func validPointer(loom string) format.Pointer {
-	return format.Pointer{Format: 1, Loom: loom}
+	return format.Pointer{Format: formatid.Legacy(1), Loom: loom}
 }
 
 func TestWritePointerCommitKeepsUserChanges(t *testing.T) {
@@ -164,7 +165,7 @@ func TestWritePointerCommitKeepsUserChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), "\n  \"format\": 1") || !strings.HasSuffix(string(raw), "\n") {
+	if !strings.Contains(string(raw), "\n  \"format\": \"cherenkov-1\"") || !strings.HasSuffix(string(raw), "\n") {
 		t.Errorf("pointer is not plan-formatted: %q", raw)
 	}
 

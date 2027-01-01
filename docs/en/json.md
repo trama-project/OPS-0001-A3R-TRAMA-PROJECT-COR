@@ -21,6 +21,19 @@ read. `--help --json` is `E_CLI_FLAG_CONFLICT`. `--version --json` returns
 
 `data` per command (fields in `snake_case`; paths use `/`):
 
+Formats are family plus version. Trama 2.0 writes and displays the current
+family and version, `"format": "cherenkov-1"`, in all seven file types. The
+historic numeric formats stay numbers on disk (`2`, `1`) when reading old files
+and are displayed as text `-1`, `-2`; a named family is written and displayed as
+`<family>-<version>` (for example `cherenkov-1`). A format number `<= 0`, `null`
+or a missing key mean "no format"; any other shape is invalid, including `"1"`
+or `"-1"` written as text. A well-formed text of an unknown family stops with
+`E_FORMAT_NEWER` and asks to update Trama; `cherenkov-2` is also newer
+(`error.format.newer`). In `project :migrate --json`, `from` and `to` are strings
+such as `"-1"` and `"cherenkov-1"`, and `files[]` may include `kind: "config"`
+for the global configuration.
+
+
 Every list in `data` is `[]` when empty, never `null`, including nested lists.
 `mcp :list` always has `os[]` and `knowledge :import` always has `plan[]`.
 `warnings` is always present, also on execution errors and usage errors (exit
@@ -38,7 +51,7 @@ the agent names specific repositories.
 | `project :doctor` | `link_dir`, `link_file`, `versions[]`, `builtins[]`, `findings[]` |
 | `project :builtins` | array of `name`, `version`, `description`, `disabled`, `overridden` |
 | `project :builtins --disable/--enable` | `name`, `disabled`, `enabled`, `agents`, `entries` |
-| `project :migrate` | `backup`, `files[]`, `migrated`, `up_to_date`, `agents`, `entries`, `network_pending` |
+| `project :migrate` | `backup`, `files[]` (`kind`, `path`, `from`, `to`; formats as text), `migrated`, `up_to_date`, `agents`, `entries`, `network_pending` |
 | `repo :add` / `:remove` | repository fields (`name`, `path`, `branch`, `adopted`, `clone_kept`, `pointer_removed`) |
 | `repo :fetch` | array of `name`, `path`, `cloned`, `error` |
 | `repo :list` | array of `name`, `url`, `branch`, `clone` |
@@ -61,9 +74,24 @@ the agent names specific repositories.
 | `knowledge :remove` | `knowledge`, `files[]`, `removed`, `cancelled`, `agents`, `entries` (with `--json` nothing is deleted) |
 | `knowledge :imports` | array of `path`, `kind`, `source`, `imported_at`, `status`, `file` |
 | `knowledge :settle` | `path`, `all`, `settled` |
+| `mcp :add` | `form`, `schema_version` (for `server.json`), `schema_assumed`, `dry_run`, `servers[]` (`name`, `type`, `layer`, `path`, `other_layers[]`, `winner`, `disabled`, `command_stripped`, `name_derived`, `chosen_option`, `omitted_options[]`, `omitted_optionals[]` with `name`/`used_in[]`/`secret`/`choices[]`, `repeated_args[]`, `definition`), `variables[]` (`name`, `used_in[]`, `defined`, `suggested`, `full_header`, `secret`, `choices[]`, `set_command`), `next_command` |
+| `mcp :show` | `name`, `servers[]` (`layer`, `path`, `valid`, `reason`, `definition`, `systems[]`, `repos[]`, `trusted`, `disabled`, `variables[]` with `name`/`defined`, `claude`, `opencode`; secrets masked with `***`) |
+| `mcp :remove` | `name`, `layer`, `path`, `removed`, `cancelled` (with `--json` it cancels and deletes nothing) |
 | `mcp :list` | array of `name`, `layer`, `type`, `os[]`, `repos[]` (effective), `target`, `references[]`, `trusted`, `disabled`, `agents[]` |
 | `mcp :disable` / `:enable` | `name`, `disabled`, `enabled`, `agents`, `entries` |
 | `config :lang` | `lang`, `origin`, `saved` |
 
-Warnings always have `code`, `params` and a translated `message`. The schema
-number is 1 and will only change with a new major version.
+Warnings always have `code`, `params` and a translated `message`. In
+`project :migrate`, each push warning (`W_PUSH_SKIPPED` and `W_PUSH_FAILED`)
+carries the repository name in `params.repo`, and every list stays an array
+(`[]`, never `null`) on success and in `warnings`. MCP materialization warnings
+appear in `project :link`, `agent :add`, `mcp :enable`/`:disable`, `loom :pull`
+and the other commands that reuse the MCP plan: `W_MCP_VAR_MISSING` (`name`,
+`var`) and `W_MCP_OPTION_UNSUPPORTED` (`name`, `option`), without duplicates.
+`project :migrate` includes `W_MCP_ARGS_REF` (`name`, `path`) in `warnings`
+also with `--dry-run`. `knowledge :import` includes `W_IMPORT_MCP_DEFAULT`
+(`name`, `var`), `W_IMPORT_MCP_FIELD` (`name`, `fields`) and
+`W_IMPORT_MCP_SKIPPED` (`name`, `field`). `mcp :add` includes
+`W_MCP_VAR_CLAUDE_EMPTY` (`name`, `var`) in `warnings`; no warning parameter or
+message ever carries an environment value, an imported literal or a secret. The
+schema number is 1 and will only change with a new major version.

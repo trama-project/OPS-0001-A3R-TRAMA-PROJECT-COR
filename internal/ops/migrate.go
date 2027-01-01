@@ -8,15 +8,19 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/config"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formaterr"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formatid"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/guard"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/ledger"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/loompath"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/materialize"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/mcp"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/migrate"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/store"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/urlnorm"
@@ -103,6 +107,7 @@ func CreateBackup(r gitx.Runner, root string, now time.Time) (Backup, error) {
 		{".trama/state.json", "state.json"},
 		{"loom/loom.json", "loom.json"},
 		{"loom/" + loompath.RelFile(loompath.Main, "knowledge.json"), "knowledge.json"},
+		{"loom/" + ledger.Path, "ledger.json"},
 	} {
 		if err := add(file.source, file.backup); err != nil {
 			return Backup{}, err
@@ -253,6 +258,27 @@ func isPointerPath(path string) bool {
 	return filepath.Base(path) == ".trama-loomref.json"
 }
 
+// WarningConfigWrite is the non-blocking notice when the migrated global
+// configuration cannot be written; the project migration is kept.
+const WarningConfigWrite = "W_CONFIG_WRITE_FAILED"
+
+// mcpArgsHaveMalformedRef reports whether a pending MCP file has an argument
+// with a ${ that does not open a ${NAME} reference. It never returns the value.
+func mcpArgsHaveMalformedRef(raw []byte) bool {
+	var doc struct {
+		Args []string `json:"args"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return false
+	}
+	for _, arg := range doc.Args {
+		if mcp.HasMalformedRef(arg) {
+			return true
+		}
+	}
+	return false
+}
+
 // MigrateOptions are the inputs of project :migrate.
 type MigrateOptions struct {
 	Root        string
@@ -260,14 +286,16 @@ type MigrateOptions struct {
 	Interactive bool
 	URLPolicy   urlnorm.Policy
 	Now         time.Time
+	// ConfigPath is the global config.json path; empty skips the global config.
+	ConfigPath string
 }
 
 // MigrateFile is one file of the migration plan.
 type MigrateFile struct {
 	Kind string
 	Path string
-	From int
-	To   int
+	From formatid.ID
+	To   formatid.ID
 }
 
 // MigrateResult reports the plan, the backup and the re-materialization.
@@ -298,6 +326,51 @@ func MigrateProject(r gitx.Runner, opts MigrateOptions) (MigrateResult, error) {
 	if err != nil {
 		return MigrateResult{}, err
 	}
+
+	files, err := migrate.Default().Pending(root, opts.ConfigPath)
+	if err != nil {
+		return MigrateResult{}, err
+	}
+	var pending []migrate.FileStatus
+	for _, file := range files {
+		if file.Kind == migrate.KindConfig {
+			if file.Status == migrate.Newer {
+				continue // an unknown-family config is ignored
+			}
+			if file.Status == migrate.NeedsMigration {
+				if _, err := config.Load(filepath.Dir(file.Path)); err != nil {
+					continue // a damaged config is ignored
+				}
+			}
+		}
+		if file.Status == migrate.Newer {
+			return MigrateResult{}, formaterr.Newer(file.Path, file.Found, file.Supported)
+		}
+		if file.Status == migrate.NeedsMigration {
+			pending = append(pending, file)
+		}
+	}
+	if len(pending) == 0 {
+		if !opts.DryRun {
+			if _, err := r.Run(context.Background(), loom, gitx.Opts{Network: true, Interactive: opts.Interactive},
+				"fetch", "origin"); err != nil {
+				return MigrateResult{}, err
+			}
+			branch, err := currentBranch(r, loom)
+			if err != nil {
+				return MigrateResult{}, err
+			}
+			if ref := remoteRef(r, loom, branch); ref != "" {
+				if _, behind, err := aheadBehind(r, loom, ref); err != nil {
+					return MigrateResult{}, err
+				} else if behind > 0 {
+					return MigrateResult{}, loomBehindError()
+				}
+			}
+		}
+		return MigrateResult{UpToDate: true}, nil
+	}
+
 	dirty, err := loomDirty(r, loom)
 	if err != nil {
 		return MigrateResult{}, err
@@ -323,24 +396,6 @@ func MigrateProject(r gitx.Runner, opts MigrateOptions) (MigrateResult, error) {
 		}
 	}
 
-	files, err := migrate.Default().PendingProject(root)
-	if err != nil {
-		return MigrateResult{}, err
-	}
-	var pending []migrate.FileStatus
-	for _, file := range files {
-		if file.Status == migrate.Newer {
-			return MigrateResult{}, failure.New(failure.CodeFormatNewer, "error.format.newer", map[string]string{
-				"file":      file.Path,
-				"found":     itoa(file.Found),
-				"supported": itoa(file.Supported),
-			})
-		}
-		if file.Status == migrate.NeedsMigration {
-			pending = append(pending, file)
-		}
-	}
-
 	result := MigrateResult{}
 	type change struct {
 		file migrate.FileStatus
@@ -351,6 +406,15 @@ func MigrateProject(r gitx.Runner, opts MigrateOptions) (MigrateResult, error) {
 		raw, err := store.ReadRaw(file.Path)
 		if err != nil {
 			return result, err
+		}
+		if file.Kind == migrate.KindMCP && mcpArgsHaveMalformedRef(raw) {
+			rel, relErr := filepath.Rel(root, file.Path)
+			if relErr != nil {
+				rel = file.Path
+			}
+			name := strings.TrimSuffix(filepath.Base(file.Path), filepath.Ext(file.Path))
+			result.Warnings = append(result.Warnings, materialize.Warning{Code: WMCPArgsRef,
+				Params: map[string]string{"name": name, "path": filepath.ToSlash(rel)}})
 		}
 		out, changed, err := migrate.Default().Run(file.Kind, raw)
 		if err != nil {
@@ -378,6 +442,52 @@ func MigrateProject(r gitx.Runner, opts MigrateOptions) (MigrateResult, error) {
 		return result, nil
 	}
 
+	pointerFormat := migrate.Default().Supported(migrate.KindPointer)
+	for _, file := range pending {
+		if file.Kind != migrate.KindPointer {
+			continue
+		}
+		dir := filepath.Dir(file.Path)
+		g := guard.New(r, dir)
+		g.AllowPrompt(opts.Interactive)
+		g.SetURLPolicy(opts.URLPolicy)
+		if g.RemotePointerCurrent(pointerFormat) {
+			return result, failure.New(failure.CodeMigratePending, "error.migrate.pointer_remote",
+				map[string]string{"repo": filepath.Base(dir)})
+		}
+	}
+
+	type pointerChange struct {
+		change   change
+		guard    *guard.Guard
+		repo     string
+		previous []byte
+	}
+	var pointerChanges []pointerChange
+	for _, change := range changes {
+		if !isPointerPath(change.file.Path) {
+			continue
+		}
+		dir := filepath.Dir(change.file.Path)
+		g := guard.New(r, dir)
+		g.AllowPrompt(opts.Interactive)
+		g.SetURLPolicy(opts.URLPolicy)
+		changed, err := g.PreflightMigratedPointer(change.data, loomURL)
+		if err != nil {
+			return result, err
+		}
+		if !changed {
+			continue
+		}
+		previous, err := os.ReadFile(change.file.Path)
+		if err != nil {
+			return result, err
+		}
+		pointerChanges = append(pointerChanges, pointerChange{
+			change: change, guard: g, repo: filepath.Base(dir), previous: previous,
+		})
+	}
+
 	now := opts.Now
 	if now.IsZero() {
 		now = time.Now()
@@ -392,8 +502,13 @@ func MigrateProject(r gitx.Runner, opts MigrateOptions) (MigrateResult, error) {
 		return result, restoreFailure(backup.Dir)
 	}
 
+	var configChanges []change
 	for _, change := range changes {
 		if isPointerPath(change.file.Path) {
+			continue
+		}
+		if change.file.Kind == migrate.KindConfig {
+			configChanges = append(configChanges, change)
 			continue
 		}
 		if err := store.WriteRaw(change.file.Path, change.data); err != nil {
@@ -402,35 +517,99 @@ func MigrateProject(r gitx.Runner, opts MigrateOptions) (MigrateResult, error) {
 	}
 
 	type pointerCommit struct {
-		guard *guard.Guard
+		guard    *guard.Guard
+		repo     string
+		previous []byte
 	}
 	var commits []pointerCommit
-	for _, change := range changes {
-		if !isPointerPath(change.file.Path) {
-			continue
-		}
-		g := guard.New(r, filepath.Dir(change.file.Path))
-		g.AllowPrompt(opts.Interactive)
-		g.SetURLPolicy(opts.URLPolicy)
-		changed, err := g.WriteMigratedPointer(change.data, loomURL)
+	for _, pointer := range pointerChanges {
+		changed, err := pointer.guard.WriteMigratedPointer(pointer.change.data, loomURL)
 		if err != nil {
 			return fail()
 		}
 		if changed {
-			commits = append(commits, pointerCommit{guard: g})
+			commits = append(commits, pointerCommit{
+				guard: pointer.guard, repo: pointer.repo, previous: pointer.previous,
+			})
 		}
 	}
-	for _, commit := range commits {
+	for i, commit := range commits {
 		if err := commit.guard.CommitPointer(guard.SubjectMigrate); err != nil {
-			return fail()
+			if i == 0 {
+				return fail()
+			}
+			for j := i; j < len(commits); j++ {
+				_ = commits[j].guard.RestorePointer(commits[j].previous)
+			}
+			confirmed := make([]string, 0, i)
+			for _, done := range commits[:i] {
+				confirmed = append(confirmed, done.repo)
+			}
+			pending := make([]string, 0, len(commits)-i)
+			for _, left := range commits[i:] {
+				pending = append(pending, left.repo)
+			}
+			return result, partialMigrationFailure(backup.Dir, confirmed, pending)
 		}
+	}
+	pushedRepos := map[string]bool{}
+	for _, commit := range commits {
+		pushedRepos[commit.repo] = true
 		pushed, reason, err := commit.guard.PushIfLocked()
 		if err != nil {
-			return fail()
+			result.PushWarnings = append(result.PushWarnings, Warning{
+				Code: guard.WarningPushFailed, Params: map[string]string{"repo": commit.repo},
+			})
+			continue
 		}
 		if !pushed && reason != "" {
-			result.PushWarnings = append(result.PushWarnings,
-				Warning{Code: guard.WarningPushSkipped, Reason: reason})
+			result.PushWarnings = append(result.PushWarnings, Warning{
+				Code: guard.WarningPushSkipped, Reason: reason,
+				Params: map[string]string{"repo": commit.repo},
+			})
+		}
+	}
+	// A previous run that failed on a later commit may have left a confirmed
+	// pointer commit unpushed in an earlier repository. Publishing it here is
+	// what makes the loom :push + project :migrate remedy finish the job.
+	for _, repo := range manifestRepoNames(root) {
+		if pushedRepos[repo] {
+			continue
+		}
+		dir := filepath.Join(root, "repos", repo)
+		info, statErr := os.Stat(dir)
+		if statErr != nil || !info.IsDir() {
+			continue
+		}
+		raw, readErr := os.ReadFile(filepath.Join(dir, ".trama-loomref.json"))
+		if readErr != nil {
+			continue
+		}
+		var header struct {
+			Format formatid.ID `json:"format"`
+		}
+		if json.Unmarshal(raw, &header) != nil || header.Format != pointerFormat {
+			continue
+		}
+		g := guard.New(r, dir)
+		g.AllowPrompt(opts.Interactive)
+		g.SetURLPolicy(opts.URLPolicy)
+		pending, err := g.HasUnpushedMigration()
+		if err != nil || !pending {
+			continue
+		}
+		pushed, reason, err := g.PushIfLocked()
+		if err != nil {
+			result.PushWarnings = append(result.PushWarnings, Warning{
+				Code: guard.WarningPushFailed, Params: map[string]string{"repo": repo},
+			})
+			continue
+		}
+		if !pushed && reason != "" {
+			result.PushWarnings = append(result.PushWarnings, Warning{
+				Code: guard.WarningPushSkipped, Reason: reason,
+				Params: map[string]string{"repo": repo},
+			})
 		}
 	}
 
@@ -446,7 +625,15 @@ func MigrateProject(r gitx.Runner, opts MigrateOptions) (MigrateResult, error) {
 	}
 	result.Agents = linked.Agents
 	result.Entries = linked.Entries
-	result.Warnings = linked.Warnings
+	result.Warnings = append(result.Warnings, linked.Warnings...)
+	for _, change := range configChanges {
+		if err := config.SaveRaw(filepath.Dir(change.file.Path), change.data); err != nil {
+			result.Warnings = append(result.Warnings, materialize.Warning{
+				Code:   WarningConfigWrite,
+				Params: map[string]string{"file": change.file.Path},
+			})
+		}
+	}
 	return result, nil
 }
 
@@ -465,23 +652,29 @@ func enrichMCPReposError(err error, path string) {
 	}
 }
 
-func validateMigrated(data []byte, supported int) error {
+func validateMigrated(data []byte, supported formatid.ID) error {
 	var header struct {
-		Format int `json:"format"`
+		Format formatid.ID `json:"format"`
 	}
 	if err := json.Unmarshal(data, &header); err != nil || header.Format != supported {
-		return failure.New(failure.CodeFormatInvalid, "error.format.invalid",
-			map[string]string{"file": "migration"})
+		return formaterr.Invalid("migration")
 	}
 	return nil
-}
-
-func itoa(value int) string {
-	return strconv.Itoa(value)
 }
 
 // restoreFailure is the recovery error wrapper of project :migrate.
 func restoreFailure(backup string) *failure.Error {
 	return failure.New(failure.CodeMigrateFailed, "error.migrate.failed",
 		map[string]string{"backup": backup})
+}
+
+// partialMigrationFailure reports a later pointer commit failure: earlier
+// commits and migrated files are kept, uncommitted pointers were restored and
+// nothing was published.
+func partialMigrationFailure(backup string, confirmed, pending []string) *failure.Error {
+	return failure.New(failure.CodeMigrateFailed, "error.migrate.partial", map[string]string{
+		"backup":    backup,
+		"confirmed": strings.Join(confirmed, ", "),
+		"pending":   strings.Join(pending, ", "),
+	})
 }

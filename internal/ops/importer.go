@@ -47,6 +47,9 @@ const (
 	WImportPermissions    = "W_IMPORT_PERMISSIONS"
 	WImportCleanupSkipped = "W_IMPORT_CLEANUP_SKIPPED"
 	WImportNothing        = "W_IMPORT_NOTHING"
+	WImportMCPDefault     = "W_IMPORT_MCP_DEFAULT"
+	WImportMCPField       = "W_IMPORT_MCP_FIELD"
+	WImportMCPSkipped     = "W_IMPORT_MCP_SKIPPED"
 )
 
 var importRepoCandidates = []string{
@@ -320,7 +323,7 @@ func addRepoFile(plan *ImportPlan, repoDir, abs, rel, importedRoot string, maxSi
 		file.hash = hashBytes(normalized)
 	} else if strings.EqualFold(base, "opencode.json") && !json.Valid(file.data) {
 		plan.Warnings = append(plan.Warnings, materialize.Warning{Code: WMCPInvalid,
-			Params: map[string]string{"name": rel, "reason": "invalid JSON"}})
+			Params: map[string]string{"name": rel, "path": rel, "reason": "invalid JSON"}})
 		return nil
 	}
 	file = sanitizeOpenCode(file)
@@ -741,7 +744,7 @@ func filterImportFile(file safeFile) (safeFile, bool, *materialize.Warning) {
 		file.hash = hashBytes(normalized)
 	} else if strings.EqualFold(base, "opencode.json") && !json.Valid(file.data) {
 		w := materialize.Warning{Code: WMCPInvalid,
-			Params: map[string]string{"name": file.rel, "reason": "invalid JSON"}}
+			Params: map[string]string{"name": file.rel, "path": file.rel, "reason": "invalid JSON"}}
 		return file, false, &w
 	}
 	return sanitizeOpenCode(file), true, nil
@@ -765,7 +768,7 @@ func planOpenCodeAdapter(plan *ImportPlan, loom, into, importedRoot string, file
 		adapterContent, err := marshalPermissionDoc(permRaw)
 		if err != nil {
 			plan.Warnings = append(plan.Warnings, materialize.Warning{Code: WMCPInvalid,
-				Params: map[string]string{"name": sourceRel, "reason": err.Error()}})
+				Params: map[string]string{"name": sourceRel, "path": sourceRel, "reason": err.Error()}})
 		} else if existing, err := os.ReadFile(adapterTarget); err == nil {
 			action := ImportConflict
 			target := legacyTarget
@@ -1213,6 +1216,8 @@ func ApplyImport(r gitx.Runner, opts ImportOptions) (ImportResult, error) {
 		result.SkillsAdded++
 	}
 
+	manifest.Format = format.SupportedManifestFormat
+	knowledge.Format = format.SupportedKnowledgeFormat
 	if err := manifest.ValidateWith(opts.URLPolicy); err != nil {
 		return result, err
 	}

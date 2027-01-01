@@ -37,8 +37,8 @@ Common fixes:
 - `E_CONFIG_INVALID_LANG` — see the command help and the message parameters.
 - `E_CONFIG_NO_DIR` — see the command help and the message parameters.
 - `E_CONFIG_UNREADABLE` — see the command help and the message parameters.
-- `E_FORMAT_INVALID` — see the command help and the message parameters.
-- `E_FORMAT_NEWER` — see the command help and the message parameters.
+- `E_FORMAT_INVALID` — invalid or unreadable JSON or format in `{file}`. A format must be a number (historic family) or `<family>-<version>` text; quoted numbers such as `"1"` are invalid. `loom :push` uses it to refuse a changed MCP file it cannot review (`{file}` is its relative path) before committing anything: invalid JSON, a duplicate key in any object, a root that is not an object, an unknown top-level field (`repos` is admitted), a wrong type in any known field, an override key not allowed, or an `oauth` with an unknown field or wrong type. It never shows values.
+- `E_FORMAT_NEWER` — a file uses a newer format than this binary understands or a format of an unknown family (`{file}`, `{found}`, `{supported}`; an unknown family also carries `{family}`), and nothing was modified. Update Trama.
 - `E_GIT_AUTH` — see the command help and the message parameters.
 - `E_GIT_FAILED` — see the command help and the message parameters.
 - `E_GIT_HOOK_FAILED` — see the command help and the message parameters.
@@ -59,11 +59,11 @@ Common fixes:
 - `E_LOOM_DIVERGED` — see the command help and the message parameters.
 - `E_LOOM_NO_REMOTE` — see the command help and the message parameters.
 - `E_LOOM_FILE_TOO_LARGE` — `loom :push` found changed files over 100 MB (`{files}`); nothing was committed. Exit 1.
-- `E_LOOM_SECRET_SUSPECT` — see the command help and the message parameters.
+- `E_LOOM_SECRET_SUSPECT` — `loom :push` found a literal secret in an MCP file (or another secret-like file): literal `env`/`headers`, URL credentials, sensitive arguments (`--name=value`, `--name value`, `NAME=value`), `--header`/`-H` headers with sensitive names (separate or with `=`; a bare `Name: value` is a header only when `Name` matches `^[A-Za-z][A-Za-z0-9-]*$`), `Bearer <literal>`, literal URL passwords, sensitive query/fragment parameters with literal values, or a sensitive `authServerMetadataUrl`/`auth_server_metadata_url` (userinfo or a sensitive query/fragment parameter with a literal value). Empty values, `true`, `false`, `none`, `${NAME}`, `Bearer ${NAME}` and values made only of references are not secrets. The message names the file, never the value; nothing is committed.
 - `E_MIGRATE_BROKEN` — see the command help and the message parameters.
-- `E_MIGRATE_FAILED` — see the command help and the message parameters.
+- `E_MIGRATE_FAILED` — a migration write or commit failed. With `{backup}` the backup was restored; when a later pointer commit fails, the message also carries `{confirmed}` and `{pending}`, keeps earlier commits and migrated files, restores uncommitted pointers and publishes nothing: run `trama loom :push` and then `trama project :migrate` again.
 - `E_MIGRATE_MISSING` — see the command help and the message parameters.
-- `E_MIGRATE_PENDING` — a writing command found files that need migration (`{files}`); nothing was written. `loom :push` and `loom :pull` are exempt: `loom :push` only warns. Run `trama project :migrate`.
+- `E_MIGRATE_PENDING` — a project command found files that need migration (`{files}`); nothing was written. `project :doctor` and `project :status` only warn (exit 0); `project :join`, `project :migrate`, `loom :pull`, `loom :push` (warns only), `help`, `--version`, `config` and completion are exempt. If a pointer is already `cherenkov-1` while `loom.json` is pending, the key is `error.migrate.pending_pull` (`repo`) and asks for `loom :pull` or, if the loom is already current, to publish it with `loom :push` or run `project :migrate`. If a pointer is already updated on the remote during `project :migrate`, the key is `error.migrate.pointer_remote` (`repo`): run `git pull` in that repository and repeat.
 - `E_POINTER_FOREIGN` — see the command help and the message parameters.
 - `E_POINTER_MISSING` — see the command help and the message parameters.
 - `E_POINTER_NOT_OURS` — see the command help and the message parameters.
@@ -89,6 +89,7 @@ Common fixes:
 - `E_URL_INVALID` — see the command help and the message parameters.
 - `E_URL_SCHEME` — see the command help and the message parameters.
 - `W_CANONICAL_INVALID` — see the command help and the message parameters.
+- `W_CONFIG_WRITE_FAILED` — `project :migrate` could not write the migrated global configuration (`{file}`); the project migration is kept and the command exits 0.
 - `W_IMPORT_CLEANUP_SKIPPED` — see the command help and the message parameters.
 - `W_IMPORT_CONFLICT` — see the command help and the message parameters.
 - `W_IMPORT_LEGACY_ADAPTER` — a legacy adapter file (or the remaining keys of
@@ -98,6 +99,9 @@ Common fixes:
   adapter and are already active; review them. `path` is the project-relative
   destination `loom/knowledge/<layer>/adapters/opencode/opencode.json`.
 - `W_IMPORT_LINK_SKIPPED` — see the command help and the message parameters.
+- `W_IMPORT_MCP_DEFAULT` — an imported MCP `${NAME:-default}` value was replaced by `${NAME}`; the default was not saved or shown (`{name}`, `{var}`).
+- `W_IMPORT_MCP_FIELD` — an imported MCP server carried unknown fields (dropped), non-common Claude `oauth` fields (omitted), or a Claude `oauth` block dropped as invalid (named `oauth`, except an empty `{}`); only field names are named (`{name}`, `{fields}`).
+- `W_IMPORT_MCP_SKIPPED` — an MCP server could not be imported because it uses an unsupported feature (`{name}`, `{field}`); for `cwd` the message suggests the full path in `args` or a variable. No value is shown.
 - `W_IMPORT_NOTHING` — see the command help and the message parameters.
 - `W_IMPORT_SECRET_SKIPPED` — see the command help and the message parameters.
 - `W_IMPORT_SKILL_INVALID` — see the command help and the message parameters.
@@ -105,7 +109,8 @@ Common fixes:
 - `W_LOCAL_EDIT` — see the command help and the message parameters.
 - `W_MIGRATE_PENDING` — see the command help and the message parameters.
 - `W_PUBLIC_REPO_PRIVATE_LOOM` — see the command help and the message parameters.
-- `W_PUSH_SKIPPED` — see the command help and the message parameters.
+- `W_PUSH_SKIPPED` — the scoped push was skipped (`reason`: `no-upstream` or `foreign-commits`); `project :migrate` also names the repository in `repo`.
+- `W_PUSH_FAILED` — `project :migrate` could not push a repository (`repo`); the commit is kept and the other repositories continue. Exit code stays 0.
 - `W_SKILL_LINK_SKIPPED` — see the command help and the message parameters.
 - `W_SKILL_LOCAL_SOURCE` — see the command help and the message parameters.
 - `W_SKILL_SCRIPTS` — see the command help and the message parameters.
@@ -113,7 +118,18 @@ Common fixes:
 - `W_TARGET_EXISTS` — see the command help and the message parameters.
 - `W_TARGET_TRACKED` — see the command help and the message parameters.
 
-- `E_MCP_UNKNOWN` - `mcp :enable` or `mcp :disable` names a server that does not exist.
+- `E_MCP_AMBIGUOUS` — `mcp :remove` without `--knowledge` found the server in several layers (`{name}`, `{layers}`); pass `--knowledge <layer>`.
+- `E_MCP_EXISTS` — `mcp :add` found an existing name in the layer, including a case-only difference or a damaged file (`{layer}`, `{name}`, `{path}`); the file is left untouched.
+- `E_MCP_FIELD` — `mcp :add` rejected a field or value of a server, naming the server and field without showing the value: unsupported fields (`cwd` suggests the full path in `args` or a variable), `sse`/`ws`, nulls, conflicting or missing fields, malformed `${` references, nested defaults, invalid `oauth`, an invalid definition, or a `server.json` field with a wrong type, invalid npm package/version, unsupported `registryBaseUrl`/`runtimeHint`/`runtimeArguments`, invalid URL/header or an undeclared URL variable.
+- `E_MCP_FORM` — the input is not an accepted MCP form: unrecognized input, unknown root key (`{key}`), duplicate key in an object, or the registry API envelope `{"server": ...}`; a `server.json` itself is accepted.
+- `E_MCP_INPUT` — the input could not be read or used: missing or non-regular file (`{path}`), over 1 MiB (`{max}`), invalid UTF-8/UTF-16, invalid JSONC, several Markdown blocks without a terminal (`{count}`), unreadable stdin or an invalid block choice. Values containing `{` or a line break are never repeated.
+- `E_MCP_NAME` — `mcp :add` needs `--name` for a single unnamed server, `--name` was used with several servers, a `server.json` has no usable derived name (ask for `--name`), or the name is not a safe segment (`{name}`).
+- `E_MCP_NOT_REGULAR` — `mcp :remove` refused a link or folder (`{path}`); only regular files are removed and link targets are never touched.
+- `E_MCP_SECRET` — `mcp :add` rejected a literal secret in `command`, `args`, `url`, `oauth`, server names, `env` keys or field names (`{server}`, `{field}`); the message never carries the value. It also rejects a sensitive `NAME=value` or `--flag=value` argument with shell separators when the prefix before the first separator is empty, literal or a literal secret (`{server}`, `{field}`, `{reference}`: write the `${NAME}` reference instead), or when the prefix is a reference or `true`/`false`/`none` but the rest carries a literal secret (value/flag detectors, URL credentials, `Bearer <literal>`, `-H`/`--header` line) or any `=` with a literal value (the message says the argument mixes a variable with other literal values and to split it or use references). An argument is preserved whole only when the prefix is non-empty and a reference/`true`/`false`/`none` and the rest has no literal secret and no `=` followed by a non-reference/non-boolean literal; `HasLiteralSecret` follows the same rule.
+- `E_MCP_SCHEMA` — `mcp :add` rejected a `server.json` schema: unsupported or malformed `$schema`, old `2025-07-09` snake_case, a newer version that needs updating Trama, or old snake_case keys without `$schema`; the message names the version and the accepted ones (`{version}`, `{accepted}`).
+- `E_MCP_OPTION` — a `server.json` has no `packages`/`remotes`, no usable npm (stdio) package or streamable-http remote (the message names the types found), several usable options without a terminal or with `--json` (the message lists them), or an invalid choice (`{server}`, `{types}`, `{options}`).
+- `E_MCP_UNKNOWN` - `mcp :show`, `mcp :remove`, `mcp :enable` or `mcp :disable` names a server that does not exist.
+- `E_CLI_INVALID_VALUE` (with `error.mcp.confirm`) — `mcp :remove` without a terminal refuses; nothing was deleted.
 - `E_MIGRATION_MCP_REPOS` - a format-1 MCP definition limits itself to concrete repositories (`{name}`, `{repos}`); create a knowledge layer, move the file to `knowledge/<layer>/mcp/` and repeat `project :migrate`.
 - `W_KNOWLEDGE_SKILLS_ALL` - `main` selects every skill with `"*"`. Doctor
   reports it when other layers exist; assigning skills to another layer
@@ -124,12 +140,17 @@ Common fixes:
   (`knowledge`); it contributes no explicit names and keeps receiving the whole
   pool.
 - `W_MCP_EXE_MISSING` - (doctor) the local server command is not in `PATH`.
-- `W_MCP_INVALID` - an MCP definition was skipped; see `name` and `reason`. For
-  an unreadable `opencode.json` (root or adapter), `name` is the full path and
-  the file is omitted, never copied.
+- `W_MCP_INVALID` - an MCP definition was skipped; see `name`, `path` and
+  `reason`. A canonical damaged file reports its relative path
+  (`loom/knowledge/<layer>/mcp/<name>.json`), is never a pending migration and
+  the commands continue. For an unreadable `opencode.json` (root or adapter),
+  `name` and `path` carry its path and the file is omitted, never copied.
 - `W_MCP_MIGRATION_PENDING` - a format-1 MCP definition with a concrete `repos` list was not materialized; create a layer, move the file and run `project :migrate` (`name`).
+- `W_MCP_OPTION_UNSUPPORTED` - an option is not supported by OpenCode 1.x on an active agent: `oauth.authServerMetadataUrl` is omitted or an `opencode.timeout` object is reduced to one number (`name`, `option`).
+- `W_MCP_ARGS_REF` - `project :migrate` (also `--dry-run`) found a pending MCP definition with a `${` in `args` that does not open a `${NAME}` reference (`name`, `path`). The argument is not shown and migration continues; the migrated definition may be invalid.
 - `W_MCP_UNTRUSTED` - a local server was not materialized until the member trusts it.
-- `W_MCP_VAR_MISSING` - (doctor) a referenced variable is not defined; the value is never read.
+- `W_MCP_VAR_CLAUDE_EMPTY` — `mcp :add` added a remote server that references `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `AWS_BEARER_TOKEN_BEDROCK`, `HTTPS_PROXY` or `NPM_TOKEN` in `url` or `headers` (`{name}`, `{var}`); Claude Code reads those variables as empty in some remote cases (examples from its documentation, not exhaustive).
+- `W_MCP_VAR_MISSING` - a referenced variable is not defined (`name`, `var`). It is checked at materialization for every server reaching an active agent (presence only, non-blocking, text and `--json`, no duplicates) and reported by `project :doctor` once; the value is never read.
 - `W_MCP_VAR_CHARS` - (doctor) a referenced variable contains `$`, braces or `%`, which OpenCode may not expand; the value is examined in memory and never printed, stored or logged.
 - `W_ADAPTER_KEY_IGNORED` - an adapter settings file has a top-level key Trama does not read; it is ignored. Adapters may only set permissions.
 - `W_ADAPTER_INVALID` - an adapter settings file exists but is not valid JSON; it is ignored (`{agent}`, `{path}`).

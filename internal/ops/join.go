@@ -6,6 +6,7 @@ import (
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formaterr"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/store"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/urlnorm"
@@ -166,8 +167,7 @@ func readRepoPointer(path string, policy urlnorm.Policy) (format.Pointer, error)
 		return pointer, err
 	}
 	if pointer.Loom == "" {
-		return pointer, failure.New(failure.CodeFormatInvalid, "error.format.invalid",
-			map[string]string{"file": path})
+		return pointer, formaterr.Invalid(path)
 	}
 	if err := urlnorm.Validate(pointer.Loom, policy); err != nil {
 		return pointer, err

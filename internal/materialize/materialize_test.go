@@ -11,6 +11,7 @@ import (
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/driver"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formatid"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/guard"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/linkfs"
@@ -64,7 +65,7 @@ func fixture(t *testing.T, r gitx.Runner) (root, loom, repo string, st format.St
 	writeFile(t, loom, "skills/beta/SKILL.md", "# beta\n")
 
 	st = format.State{
-		Format:        1,
+		Format:        formatid.Legacy(1),
 		CreatedWith:   "test",
 		Agents:        map[string]format.AgentState{},
 		Materialized:  []format.Materialized{},
@@ -75,7 +76,7 @@ func fixture(t *testing.T, r gitx.Runner) (root, loom, repo string, st format.St
 
 func knowledge() format.Knowledge {
 	return format.Knowledge{
-		Format: 1,
+		Format: formatid.Legacy(1),
 		Skills: []string{"*"},
 		Agents: []string{"claude", "opencode"},
 		Expose: format.Expose{Documents: []string{}, Tools: []string{}},

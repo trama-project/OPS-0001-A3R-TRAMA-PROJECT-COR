@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/mcp"
 )
 
 // Globals are the global flags, accepted only before the subject.
@@ -149,6 +150,14 @@ var Commands = map[string]map[string]ActionSpec{
 		"remove":  {Arg: ArgRequired, ArgKind: ValueKnowledge},
 	},
 	"mcp": {
+		"add": {Arg: ArgNone, Modifiers: map[string]ModifierSpec{
+			"file":      free(ValuePath),
+			"name":      free(),
+			"knowledge": def("main", ValueKnowledge),
+			"dry-run":   boolean(),
+		}},
+		"show":    {Arg: ArgRequired, ArgKind: ValueMCP},
+		"remove":  {Arg: ArgRequired, ArgKind: ValueMCP, Modifiers: map[string]ModifierSpec{"knowledge": free(ValueKnowledge)}},
 		"list":    {Arg: ArgNone},
 		"disable": {Arg: ArgRequired, ArgKind: ValueMCP},
 		"enable":  {Arg: ArgRequired, ArgKind: ValueMCP},
@@ -181,7 +190,7 @@ var ActionOrder = map[string][]string{
 	"agent":     {"add", "remove", "list"},
 	"skill":     {"add", "update", "list", "remove", "enable", "disable", "segregate"},
 	"knowledge": {"import", "imports", "settle", "new", "assign", "list", "remove"},
-	"mcp":       {"list", "disable", "enable"},
+	"mcp":       {"add", "show", "remove", "list", "disable", "enable"},
 	"config":    {"lang", "completion"},
 	"help":      {"layers", "mcp", "completion", "modes"},
 }
@@ -206,6 +215,8 @@ var ModifierOrder = map[string][]string{
 	"knowledge.imports": {"all"},
 	"knowledge.settle":  {"all"},
 	"knowledge.assign":  {"to"},
+	"mcp.add":           {"file", "name", "knowledge", "dry-run"},
+	"mcp.remove":        {"knowledge"},
 }
 
 func init() {
@@ -613,6 +624,13 @@ func allowed(values []string, value string) bool {
 	return false
 }
 
+func safeParam(value string) string {
+	if strings.ContainsAny(value, "{\n\r") || mcp.ValueHasLiteralSecret(value) {
+		return "?"
+	}
+	return value
+}
+
 func unknownSubject(subject string) *failure.Error {
 	names := make([]string, 0, len(Commands))
 	for name := range Commands {
@@ -620,15 +638,15 @@ func unknownSubject(subject string) *failure.Error {
 	}
 	if suggestion := closest(subject, names); suggestion != "" {
 		return failure.New(failure.CodeCLIUnknownSubject, "error.cli.unknown_subject_suggestion",
-			map[string]string{"subject": subject, "suggestion": suggestion})
+			map[string]string{"subject": safeParam(subject), "suggestion": suggestion})
 	}
 	return failure.New(failure.CodeCLIUnknownSubject, "error.cli.unknown_subject",
-		map[string]string{"subject": subject})
+		map[string]string{"subject": safeParam(subject)})
 }
 
 func missingAction(subject string) *failure.Error {
 	return failure.New(failure.CodeCLIMissingAction, "error.cli.missing_action",
-		map[string]string{"subject": subject})
+		map[string]string{"subject": safeParam(subject)})
 }
 
 func unknownAction(token string, actions map[string]ActionSpec) *failure.Error {
@@ -638,25 +656,25 @@ func unknownAction(token string, actions map[string]ActionSpec) *failure.Error {
 	}
 	if suggestion := closest(token, names); suggestion != "" {
 		return failure.New(failure.CodeCLIUnknownAction, "error.cli.unknown_action_suggestion",
-			map[string]string{"action": token, "suggestion": suggestion})
+			map[string]string{"action": safeParam(token), "suggestion": suggestion})
 	}
 	return failure.New(failure.CodeCLIUnknownAction, "error.cli.unknown_action",
-		map[string]string{"action": token})
+		map[string]string{"action": safeParam(token)})
 }
 
 func unknownFlag(flag string) *failure.Error {
 	return failure.New(failure.CodeCLIUnknownFlag, "error.cli.unknown_flag",
-		map[string]string{"flag": flag})
+		map[string]string{"flag": safeParam(flag)})
 }
 
 func unknownHelpFlag(flag string) *failure.Error {
 	return failure.New(failure.CodeCLIUnknownFlag, "error.cli.unknown_flag_help",
-		map[string]string{"flag": flag, "suggestion": "--help"})
+		map[string]string{"flag": safeParam(flag), "suggestion": "--help"})
 }
 
 func missingValue(flag string) *failure.Error {
 	return failure.New(failure.CodeCLIMissingValue, "error.cli.missing_value",
-		map[string]string{"flag": flag})
+		map[string]string{"flag": safeParam(flag)})
 }
 
 func flagConflict() *failure.Error {
@@ -665,22 +683,22 @@ func flagConflict() *failure.Error {
 
 func duplicateFlag(flag string) *failure.Error {
 	return failure.New(failure.CodeCLIDuplicateFlag, "error.cli.duplicate_flag",
-		map[string]string{"flag": flag})
+		map[string]string{"flag": safeParam(flag)})
 }
 
 func invalidValue(flag, value string) *failure.Error {
 	return failure.New(failure.CodeCLIInvalidValue, "error.cli.invalid_value",
-		map[string]string{"flag": flag, "value": value})
+		map[string]string{"flag": safeParam(flag), "value": safeParam(value)})
 }
 
 func argPosition(flag string) *failure.Error {
 	return failure.New(failure.CodeCLIArgPosition, "error.cli.arg_position",
-		map[string]string{"flag": flag})
+		map[string]string{"flag": safeParam(flag)})
 }
 
 func missingArg(subject, action string) *failure.Error {
 	return failure.New(failure.CodeCLIMissingArg, "error.cli.missing_arg",
-		map[string]string{"subject": subject, "action": ":" + action})
+		map[string]string{"subject": safeParam(subject), "action": ":" + safeParam(action)})
 }
 
 func tooManyArgs() *failure.Error {

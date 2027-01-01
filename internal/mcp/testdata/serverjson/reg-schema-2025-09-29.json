@@ -1,0 +1,21 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-09-29/server.schema.json",
+  "name": "agency.thirdhemisphere/ai-authority-index",
+  "description": "Read-only CRISP scores and AI visibility data from Third Hemisphere's AI Authority Index.",
+  "title": "Third Hemisphere AI Authority Index",
+  "version": "1.0.0",
+  "websiteUrl": "https://thirdhemisphere.agency/ai-authority-index/data",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://thirdhemisphere.agency/mcp",
+      "headers": [
+        {
+          "description": "Optional free API key for higher rate limits. Request one at https://thirdhemisphere.agency/ai-authority-index/data",
+          "isSecret": true,
+          "name": "x-api-key"
+        }
+      ]
+    }
+  ]
+}

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formatid"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/ops"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/store"
@@ -527,7 +528,7 @@ func TestImportIntoLayer(t *testing.T) {
 	r := newRunnerWithHome(t, true)
 	root, loom := newAgentProject(t, r)
 	addLayer(t, root, "backend", format.Knowledge{
-		Format: 1, Skills: []string{}, Agents: []string{"claude"},
+		Format: formatid.Legacy(1), Skills: []string{}, Agents: []string{"claude"},
 		Expose: format.Expose{Documents: []string{}, Tools: []string{}},
 	}, map[string]string{"AGENTS.md": "# backend\n"})
 	source := v0Source(t)

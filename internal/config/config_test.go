@@ -1,7 +1,6 @@
 package config_test
 
 import (
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -10,7 +9,7 @@ import (
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/config"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
-	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/migrate"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formatid"
 )
 
 func envFrom(values map[string]string) func(string) string {
@@ -108,7 +107,7 @@ func TestLoadMissing(t *testing.T) {
 
 func TestSaveAndLoad(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "nested")
-	want := config.Config{Format: 1, Lang: "es"}
+	want := config.Config{Format: formatid.ID{Family: "cherenkov", Version: 1}, Lang: "es"}
 
 	if err := config.Save(dir, want); err != nil {
 		t.Fatalf("Save: %v", err)
@@ -127,7 +126,7 @@ func TestSaveAndLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(raw)
-	if !strings.Contains(text, `"format": 1`) || !strings.Contains(text, `"lang": "es"`) {
+	if !strings.Contains(text, `"format": "cherenkov-1"`) || !strings.Contains(text, `"lang": "es"`) {
 		t.Errorf("config.json = %q", text)
 	}
 	if !strings.HasSuffix(text, "\n") {
@@ -143,30 +142,13 @@ func TestLoadMigratesInMemoryAndSaveBacksUp(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	registry := migrate.NewRegistry()
-	registry.SetSupported(migrate.KindConfig, 2)
-	if err := registry.Add(migrate.KindConfig, migrate.Migration{
-		From: 1,
-		Apply: func(data []byte) ([]byte, error) {
-			var doc map[string]any
-			if err := json.Unmarshal(data, &doc); err != nil {
-				return nil, err
-			}
-			doc["format"] = 2
-			return json.Marshal(doc)
-		},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	restore := migrate.SetDefault(registry)
-	defer restore()
-
 	cfg, err := config.Load(dir)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.Format != 2 || cfg.Lang != "es" {
-		t.Errorf("config = %#v, want format 2 and lang es", cfg)
+	want := formatid.ID{Family: "cherenkov", Version: 1}
+	if cfg.Format != want || cfg.Lang != "es" {
+		t.Errorf("config = %#v, want cherenkov-1 and lang es", cfg)
 	}
 	if raw, err := os.ReadFile(path); err != nil || string(raw) != string(original) {
 		t.Errorf("Load rewrote config.json: %v, %q", err, raw)
@@ -175,23 +157,43 @@ func TestLoadMigratesInMemoryAndSaveBacksUp(t *testing.T) {
 	if err := config.Save(dir, cfg); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
-	if raw, err := os.ReadFile(path); err != nil || !strings.Contains(string(raw), `"format": 2`) {
-		t.Errorf("config.json = %q, %v; want format 2", raw, err)
+	if raw, err := os.ReadFile(path); err != nil || !strings.Contains(string(raw), `"format": "cherenkov-1"`) {
+		t.Errorf("config.json = %q, %v; want cherenkov-1", raw, err)
 	}
 	if raw, err := os.ReadFile(path + ".bak"); err != nil || string(raw) != string(original) {
 		t.Errorf("backup = %q, %v; want the original bytes", raw, err)
 	}
 }
 
+func TestLoadMigratedConfigStaysStrict(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(path, []byte(`{"format":1,"lang":"es","extra":true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := config.Load(dir)
+	requireFailure(t, err, failure.CodeFormatInvalid, "error.format.invalid")
+}
+
 func TestLoadNewer(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")
-	if err := os.WriteFile(path, []byte(`{"format":2,"lang":"es"}`), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(`{"format":"cherenkov-2","lang":"es"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
 	_, err := config.Load(dir)
 	requireFailure(t, err, failure.CodeFormatNewer, "error.format.newer")
+}
+
+func TestLoadUnknownFamily(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(path, []byte(`{"format":"casimir-1","lang":"es"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := config.Load(dir)
+	requireFailure(t, err, failure.CodeFormatNewer, "error.format.family_unknown")
 }
 
 func TestLoadInvalidLang(t *testing.T) {

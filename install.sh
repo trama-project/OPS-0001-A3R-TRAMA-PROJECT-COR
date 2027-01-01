@@ -5,10 +5,15 @@ set -eu
 repo="trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR"
 binary="trama"
 install_dir="${TRAMA_INSTALL_DIR:-$HOME/.local/bin}"
-version="${TRAMA_VERSION:-latest}"
+case "$install_dir" in
+  /*) ;;
+  *) install_dir="$(pwd)/$install_dir" ;;
+esac
 download_base="${TRAMA_DOWNLOAD_BASE:-}"
 completion_start='# >>> trama completion >>>'
 completion_end='# <<< trama completion <<<'
+path_start='# >>> trama path >>>'
+path_end='# <<< trama path <<<'
 completion_mode='ask'
 shell_name=''
 shell_path=''
@@ -17,6 +22,34 @@ profile_file=''
 fish_config_file=''
 fish_dir=''
 eol_cr='no'
+resolve_version='latest'
+resolve_announcement=''
+resolve_from_table='no'
+resolve_pinned='no'
+version_support='ok'
+path_problem=''
+
+release_table="$(cat <<'TRAMA_RELEASE_TABLE'
+# >>> trama release table >>>
+1.0.0 legacy 1 1 - 1 1 - 1
+1.0.1 legacy 1 1 - 1 1 - 1
+1.1.0 legacy 1 1 1 1 1 - 1
+1.2.0 legacy 1 1 1 1 1 - 1
+1.2.1 legacy 1 1 1 1 1 1 1
+1.3.1 legacy 2 1 2 1 1 1 1
+1.3.2 legacy 2 1 2 1 1 1 1
+1.4.0 legacy 2 1 2 1 1 1 1
+1.5.0 legacy 2 1 2 1 1 1 1
+1.5.1 legacy 2 1 2 1 1 1 1
+1.5.2 legacy 2 1 2 1 1 1 1
+1.6.0 legacy 2 1 2 1 1 1 1
+1.6.1 legacy 2 1 2 1 1 1 1
+1.6.2 legacy 2 1 2 1 1 1 1
+1.7.0 legacy 2 1 2 1 1 1 1
+2.0.0 cherenkov 1 1 1 1 1 1 1
+# <<< trama release table <<<
+TRAMA_RELEASE_TABLE
+)"
 
 say() { printf '%s\n' "$*"; }
 warn() { printf 'Warning: %s\n' "$*"; }
@@ -133,9 +166,11 @@ resolve_profile_path() {
   esac
 }
 
-find_block_lines() {
-  fb_file="$1"
-  LC_ALL=C awk -v s="$completion_start" -v e="$completion_end" '
+find_marker_lines() {
+  fm_file="$1"
+  fm_start="$2"
+  fm_end="$3"
+  LC_ALL=C awk -v s="$fm_start" -v e="$fm_end" '
     {
       line = $0
       sub(/\r$/, "", line)
@@ -157,7 +192,15 @@ find_block_lines() {
         print "incomplete 0 0"
       }
     }
-  ' "$fb_file"
+  ' "$fm_file"
+}
+
+find_block_lines() {
+  find_marker_lines "$1" "$completion_start" "$completion_end"
+}
+
+find_path_block_lines() {
+  find_marker_lines "$1" "$path_start" "$path_end"
 }
 
 profile_block_state() {
@@ -302,6 +345,316 @@ write_profile_file() {
   return 0
 }
 
+path_profile_state() {
+  pps_file="$1"
+  if [ ! -e "$pps_file" ] && [ ! -L "$pps_file" ]; then
+    printf 'none'
+    return 0
+  fi
+  if [ ! -r "$pps_file" ]; then
+    printf 'none'
+    return 0
+  fi
+  pps_info="$(find_path_block_lines "$pps_file")"
+  printf '%s' "${pps_info%% *}"
+}
+
+manual_path_info() {
+  mpi_file="$1"
+  [ -r "$mpi_file" ] || return 1
+  LC_ALL=C awk '
+    {
+      line = $0
+      sub(/\r$/, "", line)
+      gsub(/^[ \t]+/, "", line)
+      gsub(/[ \t]+$/, "", line)
+      if (line == "") next
+      if (substr(line, 1, 1) == "#") next
+      if (index(line, ".local/bin") > 0 && (line ~ /(^|[^A-Za-z0-9_])PATH([^A-Za-z0-9_]|$)/ || line ~ /fish_add_path/)) {
+        found = 1
+        exit
+      }
+    }
+    END { exit !found }
+  ' "$mpi_file"
+}
+
+check_path_profile_target() {
+  cppt_file="$1"
+  path_problem=''
+  cppt_resolved="$cppt_file"
+  if [ -L "$cppt_file" ]; then
+    cppt_target="$(readlink -f -- "$cppt_file" 2>/dev/null || true)"
+    if [ -n "$cppt_target" ]; then
+      cppt_resolved="$cppt_target"
+    fi
+  fi
+  case "$cppt_resolved" in
+    /nix/store|/nix/store/*)
+      path_problem="the profile $cppt_file is managed by Nix or Home Manager (link to /nix/store)."
+      return 1
+      ;;
+  esac
+  cppt_uid="$(id -u)"
+  cppt_user="$(id -un 2>/dev/null || printf '%s' "$cppt_uid")"
+  if [ -e "$cppt_resolved" ]; then
+    if command -v lsattr >/dev/null 2>&1; then
+      cppt_attrs="$(lsattr -d -- "$cppt_resolved" 2>/dev/null | awk '{ print $1 }' || true)"
+      case "$cppt_attrs" in
+        *i*)
+          path_problem="the profile $cppt_file is immutable (chattr +i)."
+          return 1
+          ;;
+      esac
+    fi
+    cppt_owner_uid="$(stat -c %u -- "$cppt_resolved" 2>/dev/null || true)"
+    cppt_owner_name="$(stat -c %U -- "$cppt_resolved" 2>/dev/null || true)"
+    if [ -n "$cppt_owner_uid" ] && [ "$cppt_owner_uid" != "$cppt_uid" ]; then
+      path_problem="the profile file $cppt_file is owned by $cppt_owner_name (uid $cppt_owner_uid), not by $cppt_user."
+      return 1
+    fi
+    if [ ! -w "$cppt_resolved" ]; then
+      path_problem="the profile file $cppt_file is not writable by $cppt_user."
+      return 1
+    fi
+    if command -v findmnt >/dev/null 2>&1; then
+      cppt_opts="$(findmnt -no OPTIONS -T "$cppt_resolved" 2>/dev/null || true)"
+      case ",$cppt_opts," in
+        *,ro,*)
+          path_problem="the filesystem containing the profile $cppt_file is mounted read-only."
+          return 1
+          ;;
+      esac
+    fi
+    return 0
+  fi
+  cppt_dir="$cppt_resolved"
+  while [ ! -d "$cppt_dir" ]; do
+    if [ -e "$cppt_dir" ]; then
+      path_problem="the profile path $cppt_file has a file where a folder is expected ($cppt_dir)."
+      return 1
+    fi
+    cppt_parent="$(dirname -- "$cppt_dir")"
+    if [ "$cppt_parent" = "$cppt_dir" ]; then
+      break
+    fi
+    cppt_dir="$cppt_parent"
+  done
+  if [ ! -d "$cppt_dir" ]; then
+    path_problem="the folder for the profile $cppt_file cannot be found."
+    return 1
+  fi
+  cppt_dir_owner_uid="$(stat -c %u -- "$cppt_dir" 2>/dev/null || true)"
+  cppt_dir_owner_name="$(stat -c %U -- "$cppt_dir" 2>/dev/null || true)"
+  if [ -n "$cppt_dir_owner_uid" ] && [ "$cppt_dir_owner_uid" != "$cppt_uid" ]; then
+    path_problem="the profile folder $cppt_dir is owned by $cppt_dir_owner_name (uid $cppt_dir_owner_uid), not by $cppt_user."
+    return 1
+  fi
+  if [ ! -w "$cppt_dir" ]; then
+    path_problem="the profile folder $cppt_dir is not writable by $cppt_user."
+    return 1
+  fi
+  if command -v findmnt >/dev/null 2>&1; then
+    cppt_opts="$(findmnt -no OPTIONS -T "$cppt_dir" 2>/dev/null || true)"
+    case ",$cppt_opts," in
+      *,ro,*)
+        path_problem="the filesystem containing $cppt_dir is mounted read-only."
+        return 1
+        ;;
+    esac
+  fi
+  cppt_probe="$cppt_dir/.trama-write-probe-$$"
+  if ! ( : > "$cppt_probe" ) 2>/dev/null; then
+    path_problem="the profile folder $cppt_dir is not writable (read-only filesystem or permissions)."
+    return 1
+  fi
+  rm -f "$cppt_probe" 2>/dev/null || true
+  return 0
+}
+
+default_path_line() {
+  case "$shell_name" in
+    fish) printf '%s' 'set -gx PATH "$HOME/.local/bin" $PATH' ;;
+    *) printf '%s' 'export PATH="$HOME/.local/bin:$PATH"' ;;
+  esac
+}
+
+path_target_for_shell() {
+  case "$shell_name" in
+    bash|zsh) printf '%s' "$profile_file" ;;
+    fish)
+      if [ -n "$fish_dir" ]; then
+        printf '%s' "$fish_dir/conf.d/trama-path.fish"
+      elif [ -n "${XDG_CONFIG_HOME:-}" ]; then
+        printf '%s' "$XDG_CONFIG_HOME/fish/conf.d/trama-path.fish"
+      else
+        printf '%s' "$HOME/.config/fish/conf.d/trama-path.fish"
+      fi
+      ;;
+    *) printf '%s' '' ;;
+  esac
+}
+
+build_path_block() {
+  case "$shell_name" in
+    bash|zsh)
+      write_line "$path_start"
+      write_line 'export PATH="$HOME/.local/bin:$PATH"'
+      write_line "$path_end"
+      ;;
+    fish)
+      write_line "$path_start"
+      write_line 'set -gx PATH "$HOME/.local/bin" $PATH'
+      write_line "$path_end"
+      ;;
+  esac
+}
+
+apply_default_path_block() {
+  if [ -n "${SUDO_USER:-}" ] && [ "$(id -u)" -eq 0 ]; then
+    warn "PATH was not added to the shell profile: the installer was run with sudo (SUDO_USER=$SUDO_USER, uid 0); it would configure the wrong user's profile. Repeat without sudo as $SUDO_USER."
+    say "Add it manually to your shell profile: $(default_path_line)"
+    return 0
+  fi
+  if [ "$shell_supported" != 'yes' ]; then
+    warn "PATH was not added: shell '$shell_name' is not supported for shell profiles. Supported shells: bash, zsh and fish."
+    say "Add it manually to your shell profile: $(default_path_line)"
+    return 0
+  fi
+  apb_target="$(path_target_for_shell)"
+  if [ -z "$apb_target" ]; then
+    warn "PATH was not added: could not determine the profile file."
+    say "Add it manually to your shell profile: $(default_path_line)"
+    return 0
+  fi
+  if ! check_path_profile_target "$apb_target"; then
+    warn "PATH was not added to $apb_target automatically: $path_problem"
+    say "Add it manually: $(default_path_line)"
+    say "Then load it: source $apb_target && which trama && trama --help"
+    return 0
+  fi
+  apb_state='none'
+  if [ -e "$apb_target" ] || [ -L "$apb_target" ]; then
+    apb_state="$(path_profile_state "$apb_target")"
+  fi
+  if [ "$apb_state" = 'incomplete' ]; then
+    warn "$apb_target has an incomplete Trama PATH block (one marker is missing); the file was not modified. Fix or remove the marker manually."
+    say "Add it manually: $(default_path_line)"
+    say "Then load it: source $apb_target && which trama && trama --help"
+    return 0
+  fi
+  if [ "$shell_name" = 'fish' ] && { [ -e "$apb_target" ] || [ -L "$apb_target" ]; } && [ "$apb_state" = 'none' ]; then
+    warn "$apb_target already exists without a Trama PATH marker; it was left untouched. Add this line manually: $(default_path_line)"
+    return 0
+  fi
+  if [ "$apb_state" = 'complete' ]; then
+    say "PATH is already configured in $apb_target"
+    say "Load it in the current shell: source $apb_target && which trama && trama --help"
+    return 0
+  fi
+  if manual_path_info "$apb_target"; then
+    warn "$apb_target already has an active line that adds .local/bin to PATH; no Trama PATH block was added."
+    say "Load it in the current shell: source $apb_target && which trama && trama --help"
+    return 0
+  fi
+  if [ "$shell_name" = 'fish' ] && [ -n "$fish_config_file" ] && [ -r "$fish_config_file" ] && manual_path_info "$fish_config_file"; then
+    warn "$fish_config_file already has an active line that adds .local/bin to PATH; no Trama PATH block was added."
+    say "Load it in the current shell: source $fish_config_file && which trama && trama --help"
+    return 0
+  fi
+  apb_newfile="$(mktemp "${TMPDIR:-/tmp}/trama-profile-new-XXXXXX")"
+  detect_eol_cr "$apb_target"
+  apb_block="$(mktemp "${TMPDIR:-/tmp}/trama-profile-block-XXXXXX")"
+  build_path_block > "$apb_block"
+  if [ -s "$apb_target" ]; then
+    cat "$apb_target" > "$apb_newfile"
+    if [ "$(tail -c 1 "$apb_target" | wc -l)" -eq 0 ]; then
+      if [ "$eol_cr" = 'yes' ]; then
+        printf '\r\n' >> "$apb_newfile"
+      else
+        printf '\n' >> "$apb_newfile"
+      fi
+    fi
+  fi
+  cat "$apb_block" >> "$apb_newfile"
+  rm -f "$apb_block" 2>/dev/null || true
+  apb_line="$(default_path_line)"
+  if write_profile_file "$apb_target" "$apb_newfile" "$apb_line"; then
+    say "Added $HOME/.local/bin to PATH in $apb_target"
+    say "Load it in the current shell: source $apb_target && which trama && trama --help"
+  else
+    say "Add it manually: $apb_line"
+    say "Then load it: source $apb_target && which trama && trama --help"
+  fi
+}
+
+escape_double_quoted() {
+  printf '%s' "$1" | sed 's/[\\"$`]/\\&/g'
+}
+
+quote_if_needed() {
+  case "$1" in
+    *[!A-Za-z0-9_./-]*) quote_sh "$1" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+quote_fish_if_needed() {
+  case "$1" in
+    *[!A-Za-z0-9_./-]*) quote_fish "$1" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+show_custom_path_command() {
+  case "$shell_name" in
+    bash|zsh)
+      scp_dir="$(escape_double_quoted "$install_dir")"
+      scp_inner="export PATH=\"$scp_dir:\$PATH\""
+      scp_quoted="$(quote_sh "$scp_inner")"
+      scp_profile='~/.bashrc'
+      if [ "$shell_name" = 'zsh' ]; then
+        if [ -n "$profile_file" ] && [ "$profile_file" != "$HOME/.zshrc" ]; then
+          scp_profile="$(quote_if_needed "$profile_file")"
+        else
+          scp_profile='~/.zshrc'
+        fi
+      fi
+      say "Add Trama to your PATH for future shells:"
+      say "  echo $scp_quoted >> $scp_profile && source $scp_profile && which trama && trama --help"
+      ;;
+    fish)
+      scp_dir="$(quote_fish_if_needed "$install_dir")"
+      say "Add Trama to your PATH for future shells:"
+      say "  fish_add_path $scp_dir"
+      ;;
+    *)
+      warn "shell '$shell_name' is not supported for automatic PATH setup. Add this folder to your PATH manually:"
+      scp_dir="$(escape_double_quoted "$install_dir")"
+      say "  export PATH=\"$scp_dir:\$PATH\""
+      ;;
+  esac
+}
+
+report_kept_path_block() {
+  if [ -n "${TRAMA_INSTALL_DIR:-}" ]; then
+    return 0
+  fi
+  if [ "$shell_supported" != 'yes' ]; then
+    return 0
+  fi
+  rkpb_target="$(path_target_for_shell)"
+  if [ -z "$rkpb_target" ]; then
+    return 0
+  fi
+  if [ ! -e "$rkpb_target" ] && [ ! -L "$rkpb_target" ]; then
+    return 0
+  fi
+  if [ "$(path_profile_state "$rkpb_target")" = 'complete' ]; then
+    say "Kept the trama PATH block in $rkpb_target (~/.local/bin is shared with other programs)."
+  fi
+}
+
 block_completion_request() {
   bc_reason="$1"
   bc_command="$2"
@@ -352,6 +705,246 @@ read_prompt_answer() {
 
 trim_lower() {
   printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | LC_ALL=C awk '{ gsub(/^[ \t\r\n]+/, ""); gsub(/[ \t\r\n]+$/, ""); printf "%s", $0 }'
+}
+
+trim_text() {
+  printf '%s' "$1" | LC_ALL=C awk '{ gsub(/^[ \t\r\n]+/, ""); gsub(/[ \t\r\n]+$/, ""); printf "%s", $0 }'
+}
+
+valid_release_version() {
+  printf '%s' "$1" | LC_ALL=C grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
+}
+
+compute_version_support() {
+  cvs_version="$1"
+  version_support='ok'
+  [ "$cvs_version" = 'latest' ] && return 0
+  cvs_base="${cvs_version%%-*}"
+  cvs_major="${cvs_base%%.*}"
+  cvs_rest="${cvs_base#*.}"
+  cvs_minor="${cvs_rest%%.*}"
+  cvs_patch="${cvs_rest#*.}"
+  case "$cvs_major$cvs_minor$cvs_patch" in
+    ''|*[!0-9]*) return 0 ;;
+  esac
+  if [ "$cvs_major" -lt 1 ] || { [ "$cvs_major" -eq 1 ] && [ "$cvs_minor" -lt 5 ]; }; then
+    version_support='skip'
+  elif [ "$cvs_major" -eq 1 ] && [ "$cvs_minor" -eq 5 ] && { [ "$cvs_patch" -eq 0 ] || [ "$cvs_patch" -eq 1 ]; }; then
+    version_support='warn'
+  fi
+}
+
+check_pin_column() {
+  cpc_value="$1"
+  cpc_pin="$2"
+  if [ -z "$cpc_pin" ]; then
+    return 0
+  fi
+  if [ "$cpc_value" = '-' ]; then
+    return 1
+  fi
+  [ "$cpc_value" = "${cpc_pin#*:}" ]
+}
+
+resolve_release_pins() {
+  pin_loom=''
+  pin_knowledge=''
+  pin_mcp=''
+  pin_pointer=''
+  pin_state=''
+  pin_ledger=''
+  pin_config=''
+  pin_family_seen=''
+  resolve_version='latest'
+  resolve_announcement=''
+  resolve_from_table='no'
+  resolve_pinned='no'
+  version_support='ok'
+
+  rv_raw="${TRAMA_VERSION:-}"
+  rv_trim="$(trim_text "$rv_raw")"
+  rv_lower="$(trim_lower "$rv_raw")"
+  requested_version=''
+  if [ -n "$rv_trim" ] && [ "$rv_lower" != 'latest' ]; then
+    rv="$rv_trim"
+    case "$rv" in v*|V*) rv="${rv#?}" ;; esac
+    if ! valid_release_version "$rv"; then
+      fail "invalid TRAMA_VERSION value '$rv_raw' (expected N.N.N with an optional -suffix, with or without a leading v)"
+    fi
+    resolve_pinned='yes'
+    requested_version="$rv"
+  fi
+
+  rf_raw="${TRAMA_FAMILY:-}"
+  requested_family="$(trim_lower "$rf_raw")"
+  case "$requested_family" in
+    ''|cherenkov|legacy) ;;
+    *) fail "invalid TRAMA_FAMILY value '$rf_raw' (expected cherenkov or legacy)" ;;
+  esac
+
+  formats_raw="${TRAMA_FORMATS:-}"
+  formats_trim="$(trim_text "$formats_raw")"
+  formats_mode='no'
+  if [ -n "$formats_trim" ]; then
+    formats_mode='yes'
+  fi
+  if [ "$formats_mode" = 'yes' ]; then
+    old_ifs=$IFS
+    IFS=','
+    set -f
+    for r_entry in $formats_raw; do
+      r_entry_trim="$(trim_text "$r_entry")"
+      [ -n "$r_entry_trim" ] || continue
+      case "$r_entry_trim" in
+        *=*) ;;
+        *) fail "invalid TRAMA_FORMATS entry '$r_entry_trim' (expected type=N, type=-N or type=family-N)" ;;
+      esac
+      r_type_raw="${r_entry_trim%%=*}"
+      r_ver_raw="${r_entry_trim#*=}"
+      case "$r_ver_raw" in
+        *=*) fail "invalid TRAMA_FORMATS entry '$r_entry_trim' (expected type=N, type=-N or type=family-N)" ;;
+      esac
+      r_type="$(trim_lower "$r_type_raw")"
+      case "$r_type" in
+        loom|knowledge|mcp|pointer|state|ledger|config) ;;
+        *) fail "invalid TRAMA_FORMATS entry '$r_entry_trim': unknown type '$r_type' (expected loom, knowledge, mcp, pointer, state, ledger or config)" ;;
+      esac
+      r_ver="$(trim_lower "$r_ver_raw")"
+      r_pin_family=''
+      r_pin_num=''
+      case "$r_ver" in
+        -*)
+          r_pin_family='legacy'
+          r_pin_num="${r_ver#-}"
+          ;;
+        *-*)
+          r_pin_family="${r_ver%%-*}"
+          r_pin_num="${r_ver#*-}"
+          case "$r_pin_family" in
+            cherenkov|legacy) ;;
+            *) fail "invalid TRAMA_FORMATS entry '$r_entry_trim': unknown family '$r_pin_family' (expected cherenkov or legacy)" ;;
+          esac
+          ;;
+        *)
+          r_pin_num="$r_ver"
+          ;;
+      esac
+      case "$r_pin_num" in
+        ''|0*|*[!0-9]*) fail "invalid TRAMA_FORMATS entry '$r_entry_trim' (expected type=N, type=-N or type=family-N)" ;;
+      esac
+      r_canonical="$r_pin_family:$r_pin_num"
+      eval "r_old=\${pin_$r_type}"
+      if [ -n "$r_old" ]; then
+        if [ "$r_old" != "$r_canonical" ]; then
+          fail "TRAMA_FORMATS has conflicting values for $r_type; nothing was installed or changed."
+        fi
+        continue
+      fi
+      if [ -n "$r_pin_family" ]; then
+        if [ -n "$requested_family" ] && [ "$r_pin_family" != "$requested_family" ]; then
+          fail "TRAMA_FORMATS entry '$r_entry_trim' uses family '$r_pin_family' but TRAMA_FAMILY is '$requested_family'; nothing was installed or changed."
+        fi
+        if [ -n "$pin_family_seen" ] && [ "$r_pin_family" != "$pin_family_seen" ]; then
+          fail "TRAMA_FORMATS entries mix families '$pin_family_seen' and '$r_pin_family'; nothing was installed or changed."
+        fi
+        pin_family_seen="$r_pin_family"
+      fi
+      eval "pin_$r_type=\$r_canonical"
+    done
+    IFS=$old_ifs
+    set +f
+  fi
+
+  if [ -n "$requested_family" ] || [ "$formats_mode" = 'yes' ]; then
+    resolve_from_table='yes'
+  else
+    resolve_from_table='no'
+  fi
+
+  selected_row=''
+  requested_row=''
+  if [ "$resolve_from_table" = 'yes' ]; then
+    constraint_family="$requested_family"
+    if [ -z "$constraint_family" ] && [ -n "$pin_family_seen" ]; then
+      constraint_family="$pin_family_seen"
+    fi
+    set -f
+    while IFS= read -r r_row; do
+      case "$r_row" in
+        ''|\#*) continue ;;
+      esac
+      set -- $r_row
+      [ "$#" -eq 9 ] || fail "invalid release table row: $r_row"
+      r_row_version="$1"
+      r_row_family="$2"
+      if [ "$resolve_pinned" = 'yes' ] && [ "$r_row_version" = "$requested_version" ] && [ -z "$requested_row" ]; then
+        requested_row="$r_row"
+      fi
+      if [ "$resolve_pinned" = 'yes' ] && [ "$r_row_version" != "$requested_version" ]; then
+        continue
+      fi
+      if [ -n "$constraint_family" ] && [ "$r_row_family" != "$constraint_family" ]; then
+        continue
+      fi
+      if check_pin_column "$3" "$pin_loom" && check_pin_column "$4" "$pin_knowledge" && check_pin_column "$5" "$pin_mcp" && check_pin_column "$6" "$pin_pointer" && check_pin_column "$7" "$pin_state" && check_pin_column "$8" "$pin_ledger" && check_pin_column "$9" "$pin_config"; then
+        selected_row="$r_row"
+      fi
+    done <<EOF
+$release_table
+EOF
+    set +f
+    if [ "$resolve_pinned" = 'yes' ] && [ -z "$requested_row" ]; then
+      # Re-scan without the version/family filters to report a version absent from the table.
+      set -f
+      while IFS= read -r r_row; do
+        case "$r_row" in
+          ''|\#*) continue ;;
+        esac
+        set -- $r_row
+        if [ "${1:-}" = "$requested_version" ]; then
+          requested_row="$r_row"
+          break
+        fi
+      done <<EOF
+$release_table
+EOF
+      set +f
+    fi
+    if [ "$resolve_pinned" = 'yes' ] && [ -z "$requested_row" ]; then
+      fail "TRAMA_VERSION $requested_version is not in the release table; nothing was installed or changed."
+    fi
+    if [ "$resolve_pinned" = 'yes' ] && [ -z "$selected_row" ]; then
+      set -- $requested_row
+      fail "TRAMA_VERSION $requested_version is in the release table (family $2; loom $3, knowledge $4, mcp $5, pointer $6, state $7, ledger $8, config $9) and does not satisfy the requested pins; nothing was installed or changed."
+    fi
+    if [ -z "$selected_row" ]; then
+      req_parts=''
+      if [ -n "$requested_family" ]; then
+        req_parts="TRAMA_FAMILY=$requested_family"
+      fi
+      if [ "$formats_mode" = 'yes' ]; then
+        if [ -n "$req_parts" ]; then
+          req_parts="$req_parts, TRAMA_FORMATS=$formats_trim"
+        else
+          req_parts="TRAMA_FORMATS=$formats_trim"
+        fi
+      fi
+      if [ -z "$req_parts" ]; then
+        req_parts='no pins'
+      fi
+      fail "no release satisfies the requested pins ($req_parts); nothing was installed or changed."
+    fi
+    set -- $selected_row
+    resolve_version="$1"
+    resolve_announcement="Selected Trama $1 (family $2): loom $3, knowledge $4, mcp $5, pointer $6, state $7, ledger $8, config $9"
+  else
+    if [ "$resolve_pinned" = 'yes' ]; then
+      resolve_version="$requested_version"
+    else
+      resolve_version='latest'
+    fi
+  fi
+  compute_version_support "$resolve_version"
 }
 
 check_target_managed() {
@@ -695,12 +1288,18 @@ uninstall_trama() {
         fi
       fi
     fi
+    report_kept_path_block
   fi
 }
 
 if [ "${1:-}" = "--uninstall" ]; then
   uninstall_trama
   exit 0
+fi
+
+resolve_release_pins
+if [ -n "$resolve_announcement" ]; then
+  say "$resolve_announcement"
 fi
 
 os="$(uname -s)"
@@ -728,36 +1327,6 @@ if [ -n "${TRAMA_COMPLETION:-}" ]; then
   case "$completion_lower" in
     yes|no|ask) completion_mode="$completion_lower" ;;
     *) fail "invalid TRAMA_COMPLETION value '$TRAMA_COMPLETION' (expected yes, no or ask)" ;;
-  esac
-fi
-
-version_support='ok'
-if [ -n "$version" ] && [ "$version" != 'latest' ]; then
-  v="$version"
-  case "$v" in v*|V*) v="${v#?}" ;; esac
-  case "$v" in
-    [0-9]*.[0-9]*)
-      v_major="${v%%.*}"
-      v_rest="${v#*.}"
-      v_minor="${v_rest%%.*}"
-      v_patch=0
-      case "$v_rest" in
-        *.*)
-          v_patch="${v_rest#*.}"
-          v_patch="${v_patch%%[!0-9]*}"
-          [ -n "$v_patch" ] || v_patch=0
-          ;;
-      esac
-      v_major="${v_major%%[!0-9]*}"
-      v_minor="${v_minor%%[!0-9]*}"
-      if [ -n "$v_major" ] && [ -n "$v_minor" ]; then
-        if [ "$v_major" -lt 1 ] || { [ "$v_major" -eq 1 ] && [ "$v_minor" -lt 5 ]; }; then
-          version_support='skip'
-        elif [ "$v_major" -eq 1 ] && [ "$v_minor" -eq 5 ] && { [ "$v_patch" -eq 0 ] || [ "$v_patch" -eq 1 ]; }; then
-          version_support='warn'
-        fi
-      fi
-      ;;
   esac
 fi
 
@@ -831,7 +1400,7 @@ if [ "$completion_action" = 'enable' ]; then
   check_noexec_install_dir
 fi
 
-if [ "$version" = 'latest' ]; then
+if [ "$resolve_version" = 'latest' ]; then
   if [ -n "$download_base" ]; then
     base="$download_base"
   else
@@ -841,7 +1410,7 @@ else
   if [ -n "$download_base" ]; then
     base="$download_base"
   else
-    base="https://github.com/$repo/releases/download/v$version"
+    base="https://github.com/$repo/releases/download/v$resolve_version"
   fi
 fi
 
@@ -854,13 +1423,22 @@ fetch() {
   out="$2"
   case "$url" in
     /*|.*)
-      cp "$url" "$out"
+      if cp "$url" "$out"; then
+        return 0
+      fi
+      return 1
       ;;
     https://*)
       if command -v curl >/dev/null 2>&1; then
-        curl -fsSL "$url" -o "$out"
+        if curl -fsSL "$url" -o "$out"; then
+          return 0
+        fi
+        return 1
       elif command -v wget >/dev/null 2>&1; then
-        wget -q "$url" -O "$out"
+        if wget -nv "$url" -O "$out"; then
+          return 0
+        fi
+        return 1
       else
         fail "curl or wget is required"
       fi
@@ -872,8 +1450,12 @@ fetch() {
 }
 
 say "Downloading $name"
-fetch "$base/$name" "$tmp/$name"
-fetch "$base/SHA256SUMS" "$tmp/SHA256SUMS"
+if ! fetch "$base/$name" "$tmp/$name"; then
+  fail "could not download Trama $resolve_version from $base/$name: nothing was installed or changed."
+fi
+if ! fetch "$base/SHA256SUMS" "$tmp/SHA256SUMS"; then
+  fail "could not download Trama $resolve_version from $base/SHA256SUMS: nothing was installed or changed."
+fi
 
 expected="$(tr -d '\r' < "$tmp/SHA256SUMS" | awk -v name="$name" '$2 == name { print $1 }')"
 [ -n "$expected" ] || fail "SHA256SUMS has no entry for $name"
@@ -928,9 +1510,11 @@ case ":$PATH:" in
   *":$install_dir:"*) ;;
   *)
     say ""
-    say "Add it to your PATH for this shell:"
-    say "  export PATH=\"$install_dir:\$PATH\""
-    say "For future shells, add that line to your shell profile."
+    if [ -n "${TRAMA_INSTALL_DIR:-}" ]; then
+      show_custom_path_command
+    else
+      apply_default_path_block
+    fi
     if [ "$completion_action" = 'enable' ]; then
       say "Tab completion will work once trama is in your PATH."
     fi

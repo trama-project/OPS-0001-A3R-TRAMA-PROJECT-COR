@@ -15,9 +15,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formaterr"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formatid"
 )
 
 // renameFile is a seam for the atomic-write test.
@@ -49,7 +50,7 @@ func ReadJSON(path string, v any) error {
 // ReadFormatted reads path in two steps: first it peeks at the non-strict
 // "format" field, then it applies the strict decode. A newer format with new
 // fields is E_FORMAT_NEWER, not an unknown-field error.
-func ReadFormatted(path string, supported int, v any) error {
+func ReadFormatted(path string, supported formatid.ID, v any) error {
 	data, err := ReadRaw(path)
 	if err != nil {
 		return err
@@ -59,17 +60,16 @@ func ReadFormatted(path string, supported int, v any) error {
 
 // DecodeFormatted validates the bytes of a format file already read, such as
 // one obtained from a remote object with git show. name is used in errors.
-func DecodeFormatted(data []byte, name string, supported int, v any) error {
+func DecodeFormatted(data []byte, name string, supported formatid.ID, v any) error {
 	var header struct {
-		Format int `json:"format"`
+		Format formatid.ID `json:"format"`
 	}
-	if err := json.Unmarshal(data, &header); err != nil || header.Format <= 0 {
-		return formatInvalid(name)
+	if err := json.Unmarshal(data, &header); err != nil || header.Format.IsZero() {
+		return formaterr.Invalid(name)
 	}
-	if header.Format > supported {
-		return formatNewer(name, header.Format, supported)
+	if err := formaterr.Check(name, header.Format, supported); err != nil {
+		return err
 	}
-
 	return decodeStrict(data, name, v)
 }
 
@@ -77,12 +77,12 @@ func decodeStrict(data []byte, path string, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
-		return formatInvalid(path)
+		return formaterr.Invalid(path)
 	}
 
 	var extra any
 	if err := dec.Decode(&extra); err != io.EOF {
-		return formatInvalid(path)
+		return formaterr.Invalid(path)
 	}
 
 	return nil
@@ -139,16 +139,4 @@ func storeRead(path string) *failure.Error {
 
 func storeWrite(path string) *failure.Error {
 	return failure.New(failure.CodeStoreWrite, "error.store.write", map[string]string{"file": path})
-}
-
-func formatInvalid(path string) *failure.Error {
-	return failure.New(failure.CodeFormatInvalid, "error.format.invalid", map[string]string{"file": path})
-}
-
-func formatNewer(path string, found, supported int) *failure.Error {
-	return failure.New(failure.CodeFormatNewer, "error.format.newer", map[string]string{
-		"file":      path,
-		"found":     strconv.Itoa(found),
-		"supported": strconv.Itoa(supported),
-	})
 }

@@ -163,6 +163,7 @@ func SegregateSkills(r gitx.Runner, root string, dryRun bool, policy urlnorm.Pol
 	}
 
 	main.Skills = newMain
+	main.Format = format.SupportedKnowledgeFormat
 	if err := main.Validate(); err != nil {
 		return result, err
 	}

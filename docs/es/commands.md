@@ -31,7 +31,7 @@ Los ejemplos indican el shell: **PowerShell** o **bash**.
 - `project :unlink` — quita todas las materializaciones y deja los agentes activos.
 - `project :status` — estado offline del loom, los repos y los agentes.
 - `project :doctor` — diagnóstico, versiones de agentes y hallazgos (`materialization.stale` sugiere `project :link`).
-- `project :migrate` — aplica migraciones de formato pendientes. `--dry-run`.
+- `project :migrate` — respalda los archivos del proyecto y aplica las migraciones de formato pendientes (incluida la configuración global), comitea los punteros migrados y re-materializa los agentes. `--dry-run` muestra el plan sin escribir ni usar la red.
 - `project :builtins` — lista los comandos incluidos con Trama.
   `--disable <nombre>` / `--enable <nombre>`.
 
@@ -96,6 +96,20 @@ Los ejemplos indican el shell: **PowerShell** o **bash**.
 
 ## mcp
 
+- `mcp :add` — define un servidor desde un bloque pegado, `--file` (nunca como
+  argumento) o un `server.json` del registro MCP; `--name` para un único
+  servidor sin nombre, renombrado o derivado de `server.json`, `--knowledge`
+  (main), `--dry-run`. Con terminal y varias opciones utilizables de
+  `server.json` pregunta cuál usar, y pregunta qué variables opcionales incluir
+  (sin terminal o con `--json` se omiten y se listan). Escribe solo el archivo
+  canónico e imprime las variables que faltan con un comando para definir cada
+  una.
+- `mcp :show <nombre>` — por capa: ruta, definición canónica con secretos
+  enmascarados, sistemas, repositorios, confianza, baja personal, variables y
+  traducciones para Claude Code y OpenCode. Solo lectura.
+- `mcp :remove <nombre>` — borra el archivo canónico tras confirmar; sin
+  `--knowledge` debe existir en exactamente una capa. No toca archivos de
+  agentes ni estado; ejecuta `project :link` después.
 - `mcp :list` — servidores del equipo, repos, comando o URL, referencias,
   confianza, opt-out personal y los agentes que recibe cada uno.
 - `mcp :disable <nombre>` — lo oculta en esta máquina y re-materializa.

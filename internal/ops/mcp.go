@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"encoding/json"
 	"os"
 	"path"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/driver"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formaterr"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/loompath"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/materialize"
@@ -21,23 +23,28 @@ import (
 
 // MCP warning and doctor finding codes of SPEC §17.
 const (
-	WMCPInvalid          = "W_MCP_INVALID"
-	WMCPMigrationPending = "W_MCP_MIGRATION_PENDING"
-	WMCPUntrusted        = "W_MCP_UNTRUSTED"
-	WMCPVarMissing       = "W_MCP_VAR_MISSING"
-	WMCPVarChars         = "W_MCP_VAR_CHARS"
-	WMCPExeMissing       = "W_MCP_EXE_MISSING"
-	DoctorMCPInvalid     = "mcp.invalid"
-	DoctorMCPRestart     = "mcp.restart"
+	WMCPInvalid           = "W_MCP_INVALID"
+	WMCPMigrationPending  = "W_MCP_MIGRATION_PENDING"
+	WMCPUntrusted         = "W_MCP_UNTRUSTED"
+	WMCPVarMissing        = "W_MCP_VAR_MISSING"
+	WMCPVarChars          = "W_MCP_VAR_CHARS"
+	WMCPExeMissing        = "W_MCP_EXE_MISSING"
+	WMCPOptionUnsupported = "W_MCP_OPTION_UNSUPPORTED"
+	WMCPArgsRef           = "W_MCP_ARGS_REF"
+	DoctorMCPInvalid      = "mcp.invalid"
+	DoctorMCPRestart      = "mcp.restart"
 )
 
 // MCPOptions are the decisions the caller injects: the trust prompt, the
-// OpenCode layout detection and the Windows command resolution.
+// OpenCode layout detection, variable presence and Windows command resolution.
 type MCPOptions struct {
 	Confirm       mcp.Confirmer
 	OpenCodeMajor int
 	GOOS          string
 	LookPath      func(string) (string, error)
+	// EnvPresent checks only whether a variable is defined; Trama never reads
+	// its value. Nil uses os.LookupEnv.
+	EnvPresent func(string) bool
 }
 
 type mcpAgent struct {
@@ -88,6 +95,9 @@ func loadMCP(root string) ([]layeredDefinition, []materialize.Warning, error) {
 		for _, item := range invalid {
 			code := WMCPInvalid
 			params := map[string]string{"name": item.Name, "reason": item.Reason}
+			if item.File != "" {
+				params["path"] = "loom/" + loompath.RelFile(name, "mcp", item.File)
+			}
 			if item.MigrationPending {
 				code = WMCPMigrationPending
 				params = map[string]string{"name": item.Name}
@@ -226,7 +236,90 @@ func buildMCPPlan(root string, st *format.State, manifest format.Manifest, agent
 			plan.Project = append(plan.Project, mcp.ResolveLoom(def, loomDir))
 		}
 	}
+	warnings = appendMCPMaterializeWarnings(warnings, plan, agents, opts)
 	return plan, warnings, nil
+}
+
+// appendMCPMaterializeWarnings adds one W_MCP_VAR_MISSING per undefined
+// reference of every server reaching an active agent, and
+// W_MCP_OPTION_UNSUPPORTED for options OpenCode 1.x cannot express. It never
+// reads a value and never repeats a warning.
+func appendMCPMaterializeWarnings(warnings []materialize.Warning, plan mcpPlan, agents []mcpAgent, opts MCPOptions) []materialize.Warning {
+	present := opts.EnvPresent
+	if present == nil {
+		present = func(name string) bool {
+			_, ok := os.LookupEnv(name)
+			return ok
+		}
+	}
+	projectActive := false
+	projectOpenCode := false
+	repoActive := map[string]bool{}
+	repoOpenCode := map[string]bool{}
+	for _, agent := range agents {
+		if agent.Mode == "project" {
+			projectActive = true
+			if agent.Name == "opencode" {
+				projectOpenCode = true
+			}
+			continue
+		}
+		for _, repo := range agent.Repos {
+			repoActive[repo] = true
+			if agent.Name == "opencode" {
+				repoOpenCode[repo] = true
+			}
+		}
+	}
+	seenVar := map[string]bool{}
+	seenOption := map[string]bool{}
+	process := func(def mcp.Definition, opencode bool) {
+		for _, variable := range def.References() {
+			key := def.Name + "\x00" + variable
+			if seenVar[key] {
+				continue
+			}
+			seenVar[key] = true
+			if !present(variable) {
+				warnings = append(warnings, materialize.Warning{Code: WMCPVarMissing,
+					Params: map[string]string{"name": def.Name, "var": variable}})
+			}
+		}
+		if !opencode || opts.OpenCodeMajor != 1 {
+			return
+		}
+		addOption := func(option string) {
+			key := def.Name + "\x00" + option
+			if seenOption[key] {
+				return
+			}
+			seenOption[key] = true
+			warnings = append(warnings, materialize.Warning{Code: WMCPOptionUnsupported,
+				Params: map[string]string{"name": def.Name, "option": option}})
+		}
+		if def.OpenCodeUsesAuthServerMetadata() {
+			addOption("oauth.authServerMetadataUrl")
+		}
+		if def.OpenCodeTimeoutIsObject() {
+			addOption("opencode.timeout")
+		}
+	}
+	if projectActive {
+		for _, def := range plan.Project {
+			process(def, projectOpenCode)
+		}
+	}
+	var repos []string
+	for repo := range repoActive {
+		repos = append(repos, repo)
+	}
+	sort.Strings(repos)
+	for _, repo := range repos {
+		for _, def := range plan.ByRepo[repo] {
+			process(def, repoOpenCode[repo])
+		}
+	}
+	return warnings
 }
 
 // sortedDefinitions returns the values of a name→definition map in name order.
@@ -467,7 +560,7 @@ func DetectOpenCodeMajor(probe func(driver.Probe) (string, error)) int {
 
 // mcpUnknown returns the E_MCP_UNKNOWN failure.
 func mcpUnknown(name string) *failure.Error {
-	return failure.New(failure.CodeMCPUnknown, "error.mcp.unknown", map[string]string{"name": name})
+	return failure.New(failure.CodeMCPUnknown, "error.mcp.unknown", map[string]string{"name": safeMCPParam(name)})
 }
 
 // mcpSecretSuspects returns the changed canonical definitions that carry a
@@ -493,6 +586,12 @@ func mcpSecretSuspects(loom string, changes []string) ([]string, error) {
 					continue
 				}
 				return nil, err
+			}
+			if !json.Valid(data) {
+				return nil, formaterr.Invalid("loom/" + clean)
+			}
+			if err := mcp.Review(data); err != nil {
+				return nil, formaterr.Invalid("loom/" + clean)
 			}
 			if mcp.HasLiteralSecret(data) {
 				suspects = append(suspects, name)

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formatid"
 )
 
 func TestParseLocal(t *testing.T) {
@@ -102,7 +104,7 @@ func TestOverridesOAuthFalseAndEmpty(t *testing.T) {
 func TestParseInvalid(t *testing.T) {
 	cases := map[string]string{
 		"missing format":       `{"type":"local","command":"npx"}`,
-		"newer format":         `{"format":3,"type":"local","command":"npx"}`,
+		"newer format":         `{"format":"cherenkov-2","type":"local","command":"npx"}`,
 		"unknown field":        `{"format":2,"type":"local","command":"npx","extra":1}`,
 		"bad type":             `{"format":2,"type":"docker","command":"npx"}`,
 		"missing command":      `{"format":2,"type":"local","args":["x"]}`,
@@ -208,7 +210,7 @@ func TestParseOSFilter(t *testing.T) {
 }
 
 func TestOSIsNotPartOfTrustHash(t *testing.T) {
-	base := Definition{Format: 2, Type: TypeLocal, Command: "npx"}
+	base := Definition{Format: formatid.Legacy(2), Type: TypeLocal, Command: "npx"}
 	win := base
 	win.OS = []string{OSWindows}
 	if TrustHash(base) != TrustHash(win) {
@@ -242,7 +244,7 @@ func TestLoomTokenOnlyInCommandAndArgs(t *testing.T) {
 func TestResolveLoom(t *testing.T) {
 	dir := `C:\work\loom`
 	def := Definition{
-		Format:  2,
+		Format:  formatid.Legacy(2),
 		Type:    TypeLocal,
 		Command: "${TRAMA_LOOM}/bin/server",
 		Args:    []string{"--root", "${TRAMA_LOOM}"},
@@ -257,7 +259,7 @@ func TestResolveLoom(t *testing.T) {
 	if def.Command != "${TRAMA_LOOM}/bin/server" {
 		t.Error("ResolveLoom mutated the input")
 	}
-	if other := ResolveLoom(Definition{Format: 2, Type: TypeLocal, Command: "npx"}, dir); other.Command != "npx" {
+	if other := ResolveLoom(Definition{Format: formatid.Legacy(2), Type: TypeLocal, Command: "npx"}, dir); other.Command != "npx" {
 		t.Errorf("resolved an unrelated definition: %+v", other)
 	}
 }
@@ -265,7 +267,7 @@ func TestResolveLoom(t *testing.T) {
 func TestMarshalRoundTrip(t *testing.T) {
 	def := Definition{
 		Name:    "db",
-		Format:  2,
+		Format:  formatid.Legacy(2),
 		Type:    TypeLocal,
 		Command: "npx",
 		Args:    []string{"-y", "server"},
@@ -285,8 +287,8 @@ func TestMarshalRoundTrip(t *testing.T) {
 }
 
 func TestTrustHashChangesWithCommand(t *testing.T) {
-	a := Definition{Format: 2, Type: TypeLocal, Command: "npx", Args: []string{"a"}}
-	b := Definition{Format: 2, Type: TypeLocal, Command: "npx", Args: []string{"b"}}
+	a := Definition{Format: formatid.Legacy(2), Type: TypeLocal, Command: "npx", Args: []string{"a"}}
+	b := Definition{Format: formatid.Legacy(2), Type: TypeLocal, Command: "npx", Args: []string{"b"}}
 	if TrustHash(a) == TrustHash(b) {
 		t.Error("hash does not change with the arguments")
 	}
@@ -296,7 +298,7 @@ func TestTrustHashChangesWithCommand(t *testing.T) {
 }
 
 func TestTrustHashIncludesOverrides(t *testing.T) {
-	base := Definition{Format: 2, Type: TypeLocal, Command: "npx"}
+	base := Definition{Format: formatid.Legacy(2), Type: TypeLocal, Command: "npx"}
 	timeout := func(n string) map[string]json.RawMessage {
 		return map[string]json.RawMessage{"timeout": json.RawMessage(n)}
 	}
@@ -328,14 +330,14 @@ func TestTrustHashIncludesOverrides(t *testing.T) {
 func TestRenderClaude(t *testing.T) {
 	defs := []Definition{{
 		Name:    "db",
-		Format:  2,
+		Format:  formatid.Legacy(2),
 		Type:    TypeLocal,
 		Command: "npx",
 		Args:    []string{"-y", "server"},
 		Env:     map[string]string{"DB_HOST": "${DB_HOST}"},
 	}, {
 		Name:    "remote",
-		Format:  2,
+		Format:  formatid.Legacy(2),
 		Type:    TypeRemote,
 		URL:     "https://${USER}:${PASS}@example.com/mcp",
 		Headers: map[string]string{"Authorization": "${TOKEN}"},
@@ -365,7 +367,7 @@ func TestRenderClaude(t *testing.T) {
 }
 
 func TestRenderClaudeWindowsWrapper(t *testing.T) {
-	defs := []Definition{{Name: "db", Format: 2, Type: TypeLocal, Command: "npx", Args: []string{"server"}}}
+	defs := []Definition{{Name: "db", Format: formatid.Legacy(2), Type: TypeLocal, Command: "npx", Args: []string{"server"}}}
 	lookPath := func(string) (string, error) { return `C:\Program Files\nodejs\npx.cmd`, nil }
 	data, err := RenderClaude(defs, Options{GOOS: "windows", LookPath: lookPath})
 	if err != nil {
@@ -397,7 +399,7 @@ func TestRenderClaudeWindowsWrapper(t *testing.T) {
 func TestRenderOpenCodeLayouts(t *testing.T) {
 	defs := []Definition{{
 		Name:    "db",
-		Format:  2,
+		Format:  formatid.Legacy(2),
 		Type:    TypeLocal,
 		Command: "npx",
 		Args:    []string{"-y", "server"},
@@ -425,7 +427,7 @@ func TestRenderOpenCodeLayouts(t *testing.T) {
 func TestRenderOpenCodeEnabledDisabled(t *testing.T) {
 	makeDef := func(key, value string) Definition {
 		return Definition{
-			Name: "db", Format: 2, Type: TypeLocal, Command: "npx",
+			Name: "db", Format: formatid.Legacy(2), Type: TypeLocal, Command: "npx",
 			OpenCode: map[string]json.RawMessage{key: json.RawMessage(value)},
 		}
 	}
@@ -461,7 +463,7 @@ func TestRenderOpenCodeEnabledDisabled(t *testing.T) {
 
 func TestRenderOpenCodeOAuthKeys(t *testing.T) {
 	def := Definition{
-		Name: "db", Format: 2, Type: TypeLocal, Command: "npx",
+		Name: "db", Format: formatid.Legacy(2), Type: TypeLocal, Command: "npx",
 		OpenCode: map[string]json.RawMessage{
 			"oauth": json.RawMessage(`{"clientId":"${OAUTH_CLIENT_ID}","clientSecret":"${OAUTH_CLIENT_SECRET}","scope":"read"}`),
 		},
@@ -486,7 +488,7 @@ func TestRenderOpenCodeOAuthKeys(t *testing.T) {
 
 func TestRenderAppliesSafeOverrides(t *testing.T) {
 	def := Definition{
-		Name: "db", Format: 2, Type: TypeLocal, Command: "npx",
+		Name: "db", Format: formatid.Legacy(2), Type: TypeLocal, Command: "npx",
 		Claude: map[string]json.RawMessage{"timeout": json.RawMessage(`30`)},
 		OpenCode: map[string]json.RawMessage{
 			"enabled": json.RawMessage(`false`),
@@ -511,14 +513,14 @@ func TestRenderAppliesSafeOverrides(t *testing.T) {
 
 func TestRenderRejectsUnsafeOverrides(t *testing.T) {
 	claude := Definition{
-		Name: "db", Format: 2, Type: TypeLocal, Command: "npx",
+		Name: "db", Format: formatid.Legacy(2), Type: TypeLocal, Command: "npx",
 		Claude: map[string]json.RawMessage{"command": json.RawMessage(`"other"`)},
 	}
 	if _, err := RenderClaude([]Definition{claude}, Options{GOOS: "linux"}); err == nil {
 		t.Error("RenderClaude accepted a command override")
 	}
 	open := Definition{
-		Name: "db", Format: 2, Type: TypeLocal, Command: "npx",
+		Name: "db", Format: formatid.Legacy(2), Type: TypeLocal, Command: "npx",
 		OpenCode: map[string]json.RawMessage{"environment": json.RawMessage(`{"A":"b"}`)},
 	}
 	if _, err := RenderOpenCode([]Definition{open}, Options{}); err == nil {
@@ -645,5 +647,27 @@ func TestVarName(t *testing.T) {
 		if got := VarName(input[0], input[1]); got != want {
 			t.Errorf("VarName(%q,%q) = %q, want %q", input[0], input[1], got, want)
 		}
+	}
+}
+
+func TestParseFormatErrors(t *testing.T) {
+	cases := []struct {
+		name   string
+		data   string
+		reason string
+	}{
+		{"quoted number", `{"format":"1","type":"local","command":"npx"}`, `invalid value for "format"`},
+		{"zero", `{"format":0,"type":"local","command":"npx"}`, "missing format"},
+		{"absent", `{"type":"local","command":"npx"}`, "missing format"},
+		{"null", `{"format":null,"type":"local","command":"npx"}`, "missing format"},
+		{"unknown family", `{"format":"casimir-1","type":"local","command":"npx"}`, "unsupported format casimir-1"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Parse([]byte(tc.data))
+			if err == nil || err.Error() != tc.reason {
+				t.Fatalf("Parse error = %v, want %q", err, tc.reason)
+			}
+		})
 	}
 }

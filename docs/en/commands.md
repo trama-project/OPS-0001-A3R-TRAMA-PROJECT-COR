@@ -31,7 +31,7 @@ Examples label the shell: **PowerShell** or **bash**.
 - `project :unlink` — remove every materialization and keep the agents active.
 - `project :status` — offline status of the loom, repos and agents.
 - `project :doctor` — diagnostics, agent versions and findings (`materialization.stale` suggests `project :link`).
-- `project :migrate` — apply pending format migrations. `--dry-run`.
+- `project :migrate` — back up the project files and apply pending format migrations (including the global configuration), commit the migrated pointers and re-materialize the agents. `--dry-run` shows the plan without writing or using the network.
 - `project :builtins` — list the commands shipped with Trama.
   `--disable <name>` / `--enable <name>`.
 
@@ -95,6 +95,19 @@ Examples label the shell: **PowerShell** or **bash**.
 
 ## mcp
 
+- `mcp :add` — define a server from a pasted block, `--file` (never as an
+  argument) or an MCP registry `server.json`; `--name` for an unnamed,
+  renamed or `server.json` derived server, `--knowledge` (main), `--dry-run`.
+  With a terminal and several usable `server.json` options it asks which one
+  to use, and asks which optional variables to include (without a terminal or
+  with `--json` they are omitted and listed). Writes only the canonical file
+  and prints the missing variables with a command to define each one.
+- `mcp :show <name>` — per layer: path, canonical definition with secrets
+  masked, systems, repos, trust, opt-out, variables and translations for
+  Claude Code and OpenCode. Read-only.
+- `mcp :remove <name>` — remove the canonical file after confirmation; without
+  `--knowledge` it must exist in exactly one layer. Never touches agent files or
+  state; run `project :link` afterwards.
 - `mcp :list` — team servers, repos, command or URL, references, trust,
   personal opt-out and the agents that receive each one.
 - `mcp :disable <name>` — hide a server on this machine and re-materialize.

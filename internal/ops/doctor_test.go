@@ -13,7 +13,7 @@ import (
 
 func writePointer(t *testing.T, repo, loom string) {
 	t.Helper()
-	pointer := format.Pointer{Format: 1, Loom: loom}
+	pointer := format.Pointer{Format: format.SupportedPointerFormat, Loom: loom}
 	if err := store.WriteJSON(filepath.Join(repo, ".trama-loomref.json"), pointer); err != nil {
 		t.Fatal(err)
 	}

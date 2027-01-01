@@ -8,6 +8,7 @@ import (
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formatid"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/guard"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/ops"
@@ -134,14 +135,14 @@ func TestRelocateLoomForeignAndBusy(t *testing.T) {
 	repo := filepath.Join(root, "repos", "api")
 
 	if err := store.WriteJSON(filepath.Join(repo, ".trama-loomref.json"),
-		format.Pointer{Format: 1, Loom: "https://github.com/x/another"}); err != nil {
+		format.Pointer{Format: formatid.Legacy(1), Loom: "https://github.com/x/another"}); err != nil {
 		t.Fatal(err)
 	}
 	_, err := ops.RelocateLoom(r, ops.LoomRelocateOptions{Root: root, URL: newLoomURL, URLPolicy: allowFile})
 	requireFailure(t, err, failure.CodePointerForeign, "error.pointer.foreign")
 
 	if err := store.WriteJSON(filepath.Join(repo, ".trama-loomref.json"),
-		format.Pointer{Format: 1, Loom: oldLoomURL}); err != nil {
+		format.Pointer{Format: formatid.Legacy(1), Loom: oldLoomURL}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(repo, ".git", "MERGE_HEAD"), []byte("0000\n"), 0o644); err != nil {

@@ -117,7 +117,7 @@ func NewProject(r gitx.Runner, opts ProjectNewOptions) (ProjectNewResult, error)
 	}
 
 	knowledge := format.Knowledge{
-		Format: 1,
+		Format: format.SupportedKnowledgeFormat,
 		Skills: []string{"*"},
 		Agents: []string{"claude", "opencode"},
 		Expose: format.Expose{Documents: []string{}, Tools: []string{}},
@@ -168,7 +168,7 @@ func newState(createdWith string) format.State {
 		createdWith = "dev"
 	}
 	return format.State{
-		Format:        1,
+		Format:        format.SupportedStateFormat,
 		CreatedWith:   createdWith,
 		Agents:        map[string]format.AgentState{},
 		Materialized:  []format.Materialized{},

@@ -44,6 +44,16 @@ toca ningún perfil y solo explica cómo activarlo; usa
 solo el bloque. El binario nunca edita perfiles. Detalle en
 [Autocompletado y ayuda](docs/es/completion.md).
 
+Los instaladores permiten fijar la release: `TRAMA_VERSION` (con o sin `v`
+inicial), `TRAMA_FAMILY` (`cherenkov` o `legacy`) y `TRAMA_FORMATS` (lista de
+`tipo=versión` para `loom`, `knowledge`, `mcp`, `pointer`, `state`, `ledger` y
+`config`). Se elige la release más nueva de la tabla del instalador que cumple
+todos los pines; si ninguna cumple, nada se instala ni cambia. En Linux, la
+carpeta por defecto `~/.local/bin` se añade al perfil de shell con un bloque
+marcado `# >>> trama path >>>` cuando no está en `PATH` (desinstalar lo
+conserva); con `TRAMA_INSTALL_DIR` no se edita el perfil y se muestra el comando.
+Ver [Primeros pasos](docs/es/getting-started.md#2-instala-trama).
+
 ## Inicio en cinco minutos
 
 ```bash
@@ -71,6 +81,7 @@ trama agent :add --mode project claude
 - [Salida JSON](docs/es/json.md)
 - [Errores y avisos](docs/es/errors.md)
 - [Importar una instancia v0.0.0](docs/es/import-and-migration.md)
+- [Actualizar a 2.0](docs/es/upgrading-to-2.0.md)
 - [Adoptar un proyecto existente](docs/es/adopting-existing-projects.md)
 - [Seguridad](docs/es/security.md)
 

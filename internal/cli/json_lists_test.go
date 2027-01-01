@@ -258,7 +258,7 @@ func TestJSONNestedEmptyLists(t *testing.T) {
 
 	// An MCP entry with no OS, repos, references or agents has all [].
 	writeCLIFile(t, filepath.Join(root, "loom"), "knowledge/main/mcp/remote.json",
-		`{"format":2,"type":"remote","url":"https://example.com/mcp"}`)
+		`{"format":"cherenkov-1","type":"remote","url":"https://example.com/mcp"}`)
 	stdout, stderr, code = run("--json", "mcp", ":list")
 	requireOK("mcp :list", stdout, stderr, code)
 	for _, field := range []string{`"os":[]`, `"repos":[]`, `"references":[]`, `"agents":[]`} {

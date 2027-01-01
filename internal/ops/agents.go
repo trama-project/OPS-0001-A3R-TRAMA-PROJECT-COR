@@ -280,6 +280,7 @@ func loadState(root string) (format.State, error) {
 }
 
 func saveState(root string, st format.State) error {
+	st.Format = format.SupportedStateFormat
 	if err := st.Validate(); err != nil {
 		return err
 	}

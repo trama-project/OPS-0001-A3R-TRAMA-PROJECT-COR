@@ -7,6 +7,7 @@ import (
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formaterr"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/loompath"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/materialize"
@@ -170,8 +171,7 @@ func validateRemoteFormats(r gitx.Runner, loom, ref string, policy urlnorm.Polic
 func gitShow(r gitx.Runner, dir, ref, file string) ([]byte, error) {
 	res, err := r.Run(context.Background(), dir, gitx.Opts{}, "show", ref+":"+file)
 	if err != nil {
-		return nil, failure.New(failure.CodeFormatInvalid, "error.format.invalid",
-			map[string]string{"file": file})
+		return nil, formaterr.Invalid(file)
 	}
 	return []byte(res.Stdout), nil
 }

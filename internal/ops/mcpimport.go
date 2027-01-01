@@ -61,7 +61,7 @@ func planMCPFiles(plan *ImportPlan, source, loom, into, importedRoot, sourceName
 			data = normalized
 		} else if strings.EqualFold(filepath.Base(item.rel), "opencode.json") && !json.Valid(data) {
 			plan.Warnings = append(plan.Warnings, materialize.Warning{Code: WMCPInvalid,
-				Params: map[string]string{"name": item.rel, "reason": "invalid JSON"}})
+				Params: map[string]string{"name": item.rel, "path": item.rel, "reason": "invalid JSON"}})
 			continue
 		}
 		imported, invalid, err := item.parse(data)
@@ -72,12 +72,20 @@ func planMCPFiles(plan *ImportPlan, source, loom, into, importedRoot, sourceName
 				continue
 			}
 			plan.Warnings = append(plan.Warnings, materialize.Warning{Code: WMCPInvalid,
-				Params: map[string]string{"name": item.rel, "reason": err.Error()}})
+				Params: map[string]string{"name": item.rel, "path": item.rel, "reason": err.Error()}})
 			continue
 		}
 		for _, bad := range invalid {
+			if bad.Code != "" {
+				params := map[string]string{"name": bad.Name}
+				for key, value := range bad.Params {
+					params[key] = value
+				}
+				plan.Warnings = append(plan.Warnings, materialize.Warning{Code: bad.Code, Params: params})
+				continue
+			}
 			plan.Warnings = append(plan.Warnings, materialize.Warning{Code: WMCPInvalid,
-				Params: map[string]string{"name": bad.Name, "reason": bad.Reason}})
+				Params: map[string]string{"name": bad.Name, "path": item.rel, "reason": bad.Reason}})
 		}
 		for _, server := range imported {
 			planImportedMCP(plan, server, item.rel, loom, into, importedRoot)
@@ -95,8 +103,15 @@ func planImportedMCP(plan *ImportPlan, item mcp.Imported, sourceFile, loom, into
 	data, err := mcp.Marshal(item.Def)
 	if err != nil {
 		plan.Warnings = append(plan.Warnings, materialize.Warning{Code: WMCPInvalid,
-			Params: map[string]string{"name": item.Name, "reason": err.Error()}})
+			Params: map[string]string{"name": item.Name, "path": sourceFile, "reason": err.Error()}})
 		return
+	}
+	for _, warning := range item.Warnings {
+		params := map[string]string{"name": item.Name}
+		for key, value := range warning.Params {
+			params[key] = value
+		}
+		plan.Warnings = append(plan.Warnings, materialize.Warning{Code: warning.Code, Params: params})
 	}
 	hash := hashBytes(data)
 	if plan.plannedMCP == nil {

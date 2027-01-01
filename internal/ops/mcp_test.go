@@ -45,7 +45,7 @@ func TestMCPLocalTrustedMaterializesBothAgents(t *testing.T) {
 		return true, nil
 	}
 	result, err := ops.AddAgent(r, ops.AgentAddOptions{
-		Root: root, Name: "claude", MCP: ops.MCPOptions{GOOS: "linux", Confirm: confirm}, URLPolicy: allowFile,
+		Root: root, Name: "claude", MCP: ops.MCPOptions{GOOS: "linux", Confirm: confirm, EnvPresent: func(string) bool { return true }}, URLPolicy: allowFile,
 	})
 	if err != nil {
 		t.Fatalf("AddAgent claude: %v", err)
@@ -718,5 +718,72 @@ func TestMCPLegacyReposAcrossUpgrade(t *testing.T) {
 	}
 	if !strings.Contains(string(data), "wild") || strings.Contains(string(data), "scoped") {
 		t.Errorf(".mcp.json = %s, want only wild", data)
+	}
+}
+
+func TestInvalidMCPWarningIncludesRelativePath(t *testing.T) {
+	t.Parallel()
+	r := newRunnerWithHome(t, true)
+	root := newProject(t, r, loomURL)
+	bare := newBare(t, r, "api")
+	if _, err := ops.AddRepo(r, ops.AddRepoOptions{Root: root, URL: fileURL(bare), URLPolicy: allowFile}); err != nil {
+		t.Fatal(err)
+	}
+	secret := "do-not-print-this-value"
+	writeMCP(t, root, "bad", `{"format":2,"type":"remote","url":"https://x/mcp","env":{"K":"`+secret+`"`)
+	write(t, filepath.Join(root, "loom"), "knowledge/backend/knowledge.json",
+		`{"format":1,"skills":[],"agents":[],"expose":{"documents":[],"tools":[]}}`)
+	write(t, filepath.Join(root, "loom"), "knowledge/backend/mcp/worse.json", `not json`)
+
+	result, err := ops.AddAgent(r, ops.AgentAddOptions{
+		Root: root, Name: "claude", MCP: ops.MCPOptions{GOOS: "linux"}, URLPolicy: allowFile,
+	})
+	if err != nil {
+		t.Fatalf("AddAgent: %v", err)
+	}
+	wantPaths := map[string]bool{
+		"loom/knowledge/main/mcp/bad.json":      false,
+		"loom/knowledge/backend/mcp/worse.json": false,
+	}
+	for _, warning := range result.Warnings {
+		if warning.Code != ops.WMCPInvalid {
+			continue
+		}
+		path := warning.Params["path"]
+		if _, ok := wantPaths[path]; ok {
+			wantPaths[path] = true
+		}
+		if warning.Params["name"] == "" || warning.Params["reason"] == "" {
+			t.Errorf("warning params = %+v", warning.Params)
+		}
+		for _, value := range warning.Params {
+			if strings.Contains(value, secret) {
+				t.Errorf("warning leaked file content: %+v", warning.Params)
+			}
+		}
+	}
+	for path, seen := range wantPaths {
+		if !seen {
+			t.Errorf("warning for %s missing: %+v", path, result.Warnings)
+		}
+	}
+
+	report, err := ops.Doctor(r, ops.DoctorOptions{Root: root, URLPolicy: allowFile, Probe: func(driver.Probe) (string, error) { return "", errors.New("none") }})
+	if err != nil {
+		t.Fatalf("Doctor: %v", err)
+	}
+	for path := range wantPaths {
+		found := false
+		for _, finding := range report.Findings {
+			if finding.Code == ops.DoctorMCPInvalid && finding.Params["path"] == path {
+				found = true
+			}
+			if strings.Contains(finding.Params["reason"], secret) {
+				t.Errorf("doctor leaked file content: %+v", finding)
+			}
+		}
+		if !found {
+			t.Errorf("doctor finding for %s missing: %+v", path, report.Findings)
+		}
 	}
 }

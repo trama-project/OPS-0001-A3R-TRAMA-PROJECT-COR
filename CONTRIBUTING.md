@@ -22,8 +22,10 @@ the binary.
   edit.
 - Messages come from `internal/i18n`, never hardcoded user text.
 - Never execute imported files, skill scripts or anything from `tools/`.
-- Keep the grammar and the `format: 1` files stable; new behavior goes through
-  tests and documentation.
+- Keep the grammar and the canonical file formats stable; new behavior goes
+  through tests and documentation. A format change uses a family plus a version
+  and ships with its forward migration (ADR0006); Trama reads the formats it
+  knows and writes only the current one.
 
 ## Versioning
 
@@ -41,15 +43,25 @@ The version follows the scope of the change, not its diff size (ADR0003):
 File formats (`format: N`) are independent of the tool version; every format
 change ships with its migration.
 
+Each release adds its row to the release table in both `install.sh` and
+`install.ps1`, identically between `# >>> trama release table >>>` and
+`# <<< trama release table <<<`: one line per release, in ascending order, with
+`version family loom knowledge mcp pointer state ledger config` (`-` when the
+release does not write that file). Tests check that both tables match, that the
+last row matches the supported format of every file type and the first section
+of `CHANGELOG.md`.
+
 Before tagging, classify the change with those three questions, bump the
 corresponding digit, replace the `unreleased` date in `CHANGELOG.md`, and only
 then create the tag.
 
 ## Releasing
 
-1. Replace `## [1.0.0] - unreleased` in `CHANGELOG.md` with the release date
-   before creating the tag (the release workflow extracts that section).
-2. Commit and push `main`, then create and push the annotated tag `v1.0.0`.
+1. Replace the `unreleased` date of the version being released in
+   `CHANGELOG.md` (`## [x.y.z] - YYYY-MM-DD`) before creating the tag (the
+   release workflow extracts that section), and add the release row to the
+   table in `install.sh` and `install.ps1`.
+2. Commit and push `main`, then create and push the annotated tag `vX.Y.Z`.
 3. The workflow builds the four binaries, writes `SHA256SUMS` and creates a
    **draft** release. Review it and publish it manually.
 

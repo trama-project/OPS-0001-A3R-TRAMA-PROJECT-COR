@@ -53,8 +53,12 @@ Usa `TRAMA_COMPLETION=yes|no|ask` (por defecto `ask`; otro valor es error):
 - `ask` sin terminal o con `CI` definida no pregunta ni toca el perfil; muestra
   cómo cargar el autocompletado a mano o cómo repetir con `TRAMA_COMPLETION=yes`.
 
-Con `TRAMA_VERSION` anterior a 1.5.0 no se ofrece el autocompletado; 1.5.0 y
-1.5.1 avisan de que Tab tiene fallos conocidos.
+La versión resuelta de Trama (de `TRAMA_VERSION`, o de la tabla de releases
+cuando hay `TRAMA_FAMILY` o `TRAMA_FORMATS`) decide esto: anterior a 1.5.0 no
+ofrece autocompletado; 1.5.0 y 1.5.1 avisan de que Tab tiene fallos conocidos.
+La versión y los formatos se validan y resuelven antes de preguntar, descargar o
+escribir nada; consulta [Primeros pasos](getting-started.md) para las variables
+y la tabla de releases.
 
 ### Qué puede detener el instalador
 
@@ -101,10 +105,36 @@ gestor de configuración); `sudo` (`SUDO_USER` con uid 0; pide repetir sin
 `sudo`; root real en un contenedor continúa); y carpeta de instalación en un
 sistema `noexec` (se detecta con un script temporal propio; sugiere otra carpeta
 de ejemplo con un comando `curl … | sh` que define `TRAMA_INSTALL_DIR`, e indica
-que debe permitir ejecución y estar en el `PATH`). Si la carpeta no está en el
-`PATH`, se escribe el bloque y se mantiene el aviso actual; bash también avisa
-si el perfil de inicio (`~/.bash_profile`, `~/.bash_login` o `~/.profile`) no
-menciona `~/.bashrc`.
+que debe permitir ejecución y estar en el `PATH`). Estas comprobaciones son del
+autocompletado; el bloque de `PATH` de abajo no bloquea la instalación.
+
+Cuando la carpeta de instalación no está en `PATH`, el instalador la resuelve
+después de instalar el binario, con independencia de `TRAMA_COMPLETION` y sin
+preguntar. Con la carpeta por defecto (`TRAMA_INSTALL_DIR` sin definir) añade al
+final del perfil un bloque marcado entre `# >>> trama path >>>` y
+`# <<< trama path <<<`: `export PATH="$HOME/.local/bin:$PATH"` en `~/.bashrc` o
+en el mismo `.zshrc` del autocompletado, y
+`set -gx PATH "$HOME/.local/bin" $PATH` en
+`${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d/trama-path.fish`. Nunca lo añade
+dos veces: si el bloque ya existe no se toca, y si una línea activa del perfil
+ya pone `.local/bin` en `PATH` (también `fish_add_path`) no se añade. Reutiliza
+la escritura segura de perfil (copia, restauración, enlaces, CRLF) y después
+muestra `source <perfil> && which trama && trama --help`. Marcadores
+incompletos, perfil no escribible o de otro dueño, enlace a `/nix/store`,
+perfil inmutable, `sudo` o shell no soportado no bloquean la instalación: avisa
+y muestra el comando para ejecutar. Con `TRAMA_INSTALL_DIR` no edita el perfil y
+muestra el comando para añadir esa carpeta absoluta:
+`echo 'export PATH="<dir>:$PATH"' >> ~/.bashrc && source ~/.bashrc && which trama && trama --help`
+(`.zshrc` para zsh, `fish_add_path` para fish). `--uninstall` deja el bloque de
+PATH y lo dice, porque `~/.local/bin` lo comparten otros programas. Bash también
+avisa si el perfil de inicio (`~/.bash_profile`, `~/.bash_login` o `~/.profile`)
+no menciona `~/.bashrc`.
+
+En Windows la carpeta por defecto sigue yendo al PATH de usuario como hoy. Con
+`TRAMA_INSTALL_DIR`, si la carpeta no está en el PATH de usuario, el instalador
+muestra (sin ejecutarlo) un comando de PowerShell 5.1 que la añade sin duplicar
+y sin expandir las variables que ya tenga el `PATH`
+(`DoNotExpandEnvironmentNames`, `ExpandString`).
 
 SELinux, AppArmor o fapolicyd no se pueden anticipar sin ejecutar el binario: el
 bloque redirige los errores a `/dev/null` para no mostrarlos en cada terminal,

@@ -15,6 +15,7 @@ import (
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/config"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/driver"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formaterr"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/grammar"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/guard"
@@ -111,6 +112,9 @@ func runWithPolicy(args []string, env func(string) string, stdout, stderr io.Wri
 	if inv.Subject == "project" && inv.Actions[0].Name == "join" {
 		return runProjectJoin(inv.Actions[0], lang, p, policy)
 	}
+	if err := pendingGuard(inv.Subject, inv.Actions[0].Name); err != nil {
+		return fail(p, lang, err)
+	}
 	if inv.Subject == "project" {
 		switch inv.Actions[0].Name {
 		case "link":
@@ -122,7 +126,7 @@ func runWithPolicy(args []string, env func(string) string, stdout, stderr io.Wri
 		case "doctor":
 			return runProjectDoctor(lang, p, policy, configPath)
 		case "migrate":
-			return runProjectMigrate(inv.Actions[0], lang, p, policy)
+			return runProjectMigrate(inv.Actions[0], lang, p, policy, configPath)
 		case "builtins":
 			return runProjectBuiltins(inv.Actions[0], lang, p, policy)
 		}
@@ -183,6 +187,12 @@ func runWithPolicy(args []string, env func(string) string, stdout, stderr io.Wri
 	}
 	if inv.Subject == "mcp" {
 		switch inv.Actions[0].Name {
+		case "add":
+			return runMCPAdd(inv.Actions[0], lang, p, policy)
+		case "show":
+			return runMCPShow(inv.Actions[0], lang, p, policy)
+		case "remove":
+			return runMCPRemove(inv.Actions[0], lang, p, policy)
 		case "list":
 			return runMCPList(lang, p, policy)
 		case "disable":
@@ -284,6 +294,7 @@ func runProjectLink(action grammar.Action, lang string, p *ui.Printer, policy ur
 	}
 	if result.Agents == 0 {
 		p.Info(i18n.T(lang, "cli.project.link.none", nil))
+		writeMaterializeWarnings(p, lang, result.Warnings)
 		return 0
 	}
 	p.Info(i18n.T(lang, "cli.project.link.done", map[string]string{
@@ -391,17 +402,13 @@ func reportPending(p *ui.Printer, lang, root string) int {
 	for _, file := range files {
 		switch file.Status {
 		case migrate.Newer:
-			return fail(p, lang, failure.New(failure.CodeFormatNewer, "error.format.newer", map[string]string{
-				"file":      file.Path,
-				"found":     strconv.Itoa(file.Found),
-				"supported": strconv.Itoa(file.Supported),
-			}))
+			return fail(p, lang, formaterr.Newer(file.Path, file.Found, file.Supported))
 		case migrate.NeedsMigration:
 			p.Warn(i18n.T(lang, "cli.project.status.migration_pending", map[string]string{
 				"path":      file.Path,
 				"kind":      file.Kind,
-				"found":     strconv.Itoa(file.Found),
-				"supported": strconv.Itoa(file.Supported),
+				"found":     file.Found.String(),
+				"supported": file.Supported.String(),
 			}))
 		}
 	}
@@ -517,7 +524,7 @@ func doctorKey(code string) string {
 		return "cli.project.doctor.materialization_stale"
 	case "W_KNOWLEDGE_SKILLS_ALL":
 		return "cli.project.doctor.knowledge_skills_all"
-	case ops.WMCPInvalid:
+	case ops.DoctorMCPInvalid:
 		return "cli.project.doctor.mcp_invalid"
 	case ops.WMCPVarMissing:
 		return "cli.project.doctor.mcp_var_missing"
@@ -530,6 +537,44 @@ func doctorKey(code string) string {
 	default:
 		return code
 	}
+}
+
+// pendingBlocked reports whether a command stops on pending migrations. The
+// exceptions are help, version, config, completion, project :join, :migrate,
+// :status and :doctor, loom :pull and loom :push (which only warns).
+func pendingBlocked(subject, action string) bool {
+	switch subject {
+	case "config", "help":
+		return false
+	case "project":
+		switch action {
+		case "new", "join", "migrate", "status", "doctor":
+			return false
+		}
+	case "loom":
+		switch action {
+		case "pull", "push":
+			return false
+		}
+	}
+	return true
+}
+
+// pendingGuard refuses any project command that stops on pending migrations,
+// leaving the command to report a missing project when there is none.
+func pendingGuard(subject, action string) error {
+	if !pendingBlocked(subject, action) {
+		return nil
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return nil
+	}
+	root, err := project.Locate(cwd)
+	if err != nil {
+		return nil
+	}
+	return migrate.EnsureNoPending(root)
 }
 
 // pendingWrite refuses a writing command when a project file needs migration.
@@ -550,11 +595,7 @@ func pendingAdvisory(root, lang string, p *ui.Printer) (int, bool) {
 	}
 	for _, file := range files {
 		if file.Status == migrate.Newer {
-			return fail(p, lang, failure.New(failure.CodeFormatNewer, "error.format.newer", map[string]string{
-				"file":      file.Path,
-				"found":     strconv.Itoa(file.Found),
-				"supported": strconv.Itoa(file.Supported),
-			})), true
+			return fail(p, lang, formaterr.Newer(file.Path, file.Found, file.Supported)), true
 		}
 	}
 	for _, file := range files {
@@ -562,8 +603,8 @@ func pendingAdvisory(root, lang string, p *ui.Printer) (int, bool) {
 			p.Warn(i18n.T(lang, "cli.project.status.migration_pending", map[string]string{
 				"path":      file.Path,
 				"kind":      file.Kind,
-				"found":     strconv.Itoa(file.Found),
-				"supported": strconv.Itoa(file.Supported),
+				"found":     file.Found.String(),
+				"supported": file.Supported.String(),
 			}))
 		}
 	}
@@ -866,7 +907,7 @@ func repoCheckState(lang string, status ops.RepoCheckStatus) string {
 }
 
 // runProjectMigrate applies the pending format migrations with a backup.
-func runProjectMigrate(action grammar.Action, lang string, p *ui.Printer, policy urlnorm.Policy) int {
+func runProjectMigrate(action grammar.Action, lang string, p *ui.Printer, policy urlnorm.Policy, configPath string) int {
 	runner, root, err := openProject()
 	if err != nil {
 		return fail(p, lang, err)
@@ -877,6 +918,7 @@ func runProjectMigrate(action grammar.Action, lang string, p *ui.Printer, policy
 		DryRun:      dryRun,
 		Interactive: stdinIsTerminal(),
 		URLPolicy:   policy,
+		ConfigPath:  configPath,
 	})
 	if err != nil {
 		return fail(p, lang, err)
@@ -891,13 +933,14 @@ func runProjectMigrate(action grammar.Action, lang string, p *ui.Printer, policy
 		for _, file := range result.Files {
 			p.Info(i18n.T(lang, "cli.project.migrate.file", map[string]string{
 				"path": file.Path,
-				"from": strconv.Itoa(file.From),
-				"to":   strconv.Itoa(file.To),
+				"from": file.From.String(),
+				"to":   file.To.String(),
 			}))
 		}
 		if result.NetworkPending {
 			p.Info(i18n.T(lang, "cli.project.migrate.network_pending", nil))
 		}
+		writeMaterializeWarnings(p, lang, result.Warnings)
 		return 0
 	}
 
@@ -1902,6 +1945,16 @@ func writeMaterializeWarnings(p *ui.Printer, lang string, warnings []materialize
 			p.Warn(i18n.T(lang, "warn.import.cleanup_skipped", nil))
 		case ops.WImportNothing:
 			p.Warn(i18n.T(lang, "warn.import.nothing", nil))
+		case ops.WImportMCPDefault:
+			p.Warn(i18n.T(lang, "warn.import.mcp_default", warning.Params))
+		case ops.WImportMCPField:
+			p.Warn(i18n.T(lang, "warn.import.mcp_field", warning.Params))
+		case ops.WImportMCPSkipped:
+			key := "warn.import.mcp_skipped"
+			if strings.Contains(warning.Params["field"], "cwd") {
+				key = "warn.import.mcp_skipped_cwd"
+			}
+			p.Warn(i18n.T(lang, key, warning.Params))
 		case ops.WKnowledgeSkillsAll:
 			p.Warn(i18n.T(lang, "warn.knowledge.skills_all", warning.Params))
 		case ops.WKnowledgeLayerSkillsAll:
@@ -1912,8 +1965,18 @@ func writeMaterializeWarnings(p *ui.Printer, lang string, warnings []materialize
 			p.Warn(i18n.T(lang, "warn.mcp.migration_pending", warning.Params))
 		case ops.WMCPUntrusted:
 			p.Warn(i18n.T(lang, "warn.mcp.untrusted", warning.Params))
+		case ops.WMCPVarMissing:
+			p.Warn(i18n.T(lang, "warn.mcp.var_missing", warning.Params))
 		case ops.WMCPVarChars:
 			p.Warn(i18n.T(lang, "warn.mcp.var_chars", warning.Params))
+		case ops.WMCPVarClaudeEmpty:
+			p.Warn(i18n.T(lang, "warn.mcp.var_claude_empty", warning.Params))
+		case ops.WMCPOptionUnsupported:
+			p.Warn(i18n.T(lang, "warn.mcp.option_unsupported", warning.Params))
+		case ops.WMCPArgsRef:
+			p.Warn(i18n.T(lang, "warn.mcp.args_ref", warning.Params))
+		case ops.WarningConfigWrite:
+			p.Warn(i18n.T(lang, "warn.config.write_failed", warning.Params))
 		}
 	}
 }
@@ -1958,9 +2021,18 @@ func writeWarnings(p *ui.Printer, lang string, warnings []ops.Warning) {
 	for _, warning := range warnings {
 		switch warning.Code {
 		case guard.WarningPushSkipped:
-			p.Warn(i18n.T(lang, "warn.push_skipped", map[string]string{
-				"reason": pushReason(lang, warning.Reason),
-			}))
+			if repo := warning.Params["repo"]; repo != "" {
+				p.Warn(i18n.T(lang, "warn.push_skipped_repo", map[string]string{
+					"repo":   repo,
+					"reason": pushReason(lang, warning.Reason),
+				}))
+			} else {
+				p.Warn(i18n.T(lang, "warn.push_skipped", map[string]string{
+					"reason": pushReason(lang, warning.Reason),
+				}))
+			}
+		case guard.WarningPushFailed:
+			p.Warn(i18n.T(lang, "warn.push_failed", warning.Params))
 		case ops.WarningPublicRepoPrivateLoom:
 			p.Warn(i18n.T(lang, "warn.public_repo_private_loom", nil))
 		case ops.WarningRelocateMissingClone:
@@ -2008,7 +2080,7 @@ func runConfigLang(action grammar.Action, dir string, dirErr, loadErr error, con
 			map[string]string{"file": configPath}))
 	}
 
-	if cfg.Format == 0 {
+	if cfg.Format.IsZero() {
 		cfg.Format = config.SupportedFormat
 	}
 	cfg.Lang = value
@@ -2081,7 +2153,29 @@ func printFailure(p *ui.Printer, lang string, err error) {
 		return
 	}
 
-	p.Error(i18n.T(lang, ferr.Key, ferr.Params))
+	p.Error(i18n.T(lang, ferr.Key, errorDisplayParams(ferr)))
+}
+
+func errorDisplayParams(ferr *failure.Error) map[string]string {
+	if ferr.Key == "error.mcp.secret.assignment" {
+		return ferr.Params
+	}
+	return sanitizeErrorParams(ferr.Params)
+}
+
+func sanitizeErrorParams(params map[string]string) map[string]string {
+	if len(params) == 0 {
+		return params
+	}
+	out := make(map[string]string, len(params))
+	for key, value := range params {
+		if strings.ContainsAny(value, "{\n\r") {
+			out[key] = "?"
+		} else {
+			out[key] = value
+		}
+	}
+	return out
 }
 
 // exitCode maps a failure to the process exit code: usage errors return 2;

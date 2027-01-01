@@ -1,0 +1,12 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-07-09/server.schema.json",
+  "name": "ai.agentlookups/overassessed",
+  "description": "Maryland property-assessment fairness checks vs similar homes, with appeal windows and links.",
+  "version": "1.0.0",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://overassessed.agentlookups.ai/mcp"
+    }
+  ]
+}

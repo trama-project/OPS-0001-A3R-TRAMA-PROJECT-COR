@@ -19,6 +19,7 @@ import (
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formatid"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/linkfs"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/store"
@@ -38,6 +39,7 @@ const (
 	ReasonForeignCommits = "foreign-commits"
 
 	WarningPushSkipped = "W_PUSH_SKIPPED"
+	WarningPushFailed  = "W_PUSH_FAILED"
 )
 
 // Guard writes the pointer inside one repository.
@@ -70,6 +72,7 @@ func (g *Guard) AllowPrompt(interactive bool) {
 // whether the pointer was written and whether a commit is still needed (for
 // example, when a previous commit failed and left it uncommitted).
 func (g *Guard) WritePointer(p format.Pointer) (bool, bool, error) {
+	p.Format = format.SupportedPointerFormat
 	if err := p.ValidateWith(g.policy); err != nil {
 		return false, false, err
 	}
@@ -172,6 +175,43 @@ func (g *Guard) RemovePointer(loom string) (bool, error) {
 	return true, nil
 }
 
+// HasUnpushedMigration reports whether the current branch has a pointer
+// migration commit that has not been pushed yet. With an upstream it inspects
+// @{u}..HEAD; with no upstream it decides from HEAD.
+func (g *Guard) HasUnpushedMigration() (bool, error) {
+	ctx := context.Background()
+	branchRes, err := g.runner.Run(ctx, g.dir, gitx.Opts{}, "symbolic-ref", "--short", "HEAD")
+	if err != nil || strings.TrimSpace(branchRes.Stdout) == "" {
+		return g.hasCommitSubject(ctx, "HEAD")
+	}
+	branch := strings.TrimSpace(branchRes.Stdout)
+	remoteRes, err := g.runner.Run(ctx, g.dir, gitx.Opts{}, "config", "branch."+branch+".remote")
+	if err != nil || strings.TrimSpace(remoteRes.Stdout) == "" {
+		return g.hasCommitSubject(ctx, "HEAD")
+	}
+	mergeRes, err := g.runner.Run(ctx, g.dir, gitx.Opts{}, "config", "branch."+branch+".merge")
+	if err != nil || strings.TrimSpace(mergeRes.Stdout) == "" {
+		return g.hasCommitSubject(ctx, "HEAD")
+	}
+	if _, err := g.runner.Run(ctx, g.dir, gitx.Opts{}, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"); err != nil {
+		return g.hasCommitSubject(ctx, "HEAD")
+	}
+	return g.hasCommitSubject(ctx, "@{u}..HEAD")
+}
+
+func (g *Guard) hasCommitSubject(ctx context.Context, revRange string) (bool, error) {
+	res, err := g.runner.Run(ctx, g.dir, gitx.Opts{}, "log", "--format=%s", revRange)
+	if err != nil {
+		return false, nil
+	}
+	for _, line := range strings.Split(res.Stdout, "\n") {
+		if strings.TrimSpace(line) == SubjectMigrate {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // PushIfLocked pushes only when the branch has an upstream and every unpushed
 // commit carries Trama-Generated: true. It never forces.
 func (g *Guard) PushIfLocked() (bool, string, error) {
@@ -238,10 +278,10 @@ func (g *Guard) PushIfLocked() (bool, string, error) {
 // committing. It is the recovery path of project :migrate.
 func (g *Guard) RestorePointer(data []byte) error {
 	var pointer struct {
-		Format int    `json:"format"`
-		Loom   string `json:"loom"`
+		Format formatid.ID `json:"format"`
+		Loom   string      `json:"loom"`
 	}
-	if err := json.Unmarshal(data, &pointer); err != nil || pointer.Format <= 0 || pointer.Loom == "" {
+	if err := json.Unmarshal(data, &pointer); err != nil || pointer.Format.IsZero() || pointer.Loom == "" {
 		return pointerNotOursError()
 	}
 	if err := g.ensureNoReparse(); err != nil {
@@ -259,12 +299,11 @@ func (g *Guard) RestorePointer(data []byte) error {
 	return nil
 }
 
-// WriteMigratedPointer writes pointer bytes produced by a migration, after
-// checking that both the old and the new document belong to loom. It does not
-// commit; the caller decides when to run the scoped commit.
-func (g *Guard) WriteMigratedPointer(data []byte, loom string) (bool, error) {
+// checkMigratedPointer validates a migrated pointer and every precondition
+// shared by the preflight, the write and the scoped commit. It never writes.
+func (g *Guard) checkMigratedPointer(data []byte, loom string) (bool, error) {
 	var next pointerHeader
-	if err := json.Unmarshal(data, &next); err != nil || next.Format <= 0 || next.Loom == "" {
+	if err := json.Unmarshal(data, &next); err != nil || next.Format.IsZero() || next.Loom == "" {
 		return false, pointerNotOursError()
 	}
 	if !sameLoom(next.Loom, loom, g.policy) {
@@ -286,14 +325,36 @@ func (g *Guard) WriteMigratedPointer(data []byte, loom string) (bool, error) {
 	}
 	var existing pointerHeader
 	if err := json.Unmarshal(existingData, &existing); err != nil ||
-		existing.Format <= 0 || existing.Loom == "" {
+		existing.Format.IsZero() || existing.Loom == "" {
 		return false, pointerNotOursError()
 	}
 	if !sameLoom(existing.Loom, loom, g.policy) {
 		return false, pointerForeignError(existing.Loom)
 	}
-	if bytes.Equal(existingData, data) {
-		return false, nil
+	return !bytes.Equal(existingData, data), nil
+}
+
+// PreflightMigratedPointer checks everything WriteMigratedPointer and
+// CommitPointer will need without writing or committing. It reports whether
+// the pointer would change.
+func (g *Guard) PreflightMigratedPointer(data []byte, loom string) (bool, error) {
+	changed, err := g.checkMigratedPointer(data, loom)
+	if err != nil {
+		return false, err
+	}
+	if err := g.ensureIdentity(); err != nil {
+		return false, err
+	}
+	return changed, nil
+}
+
+// WriteMigratedPointer writes pointer bytes produced by a migration, after
+// checking that both the old and the new document belong to loom. It does not
+// commit; the caller decides when to run the scoped commit.
+func (g *Guard) WriteMigratedPointer(data []byte, loom string) (bool, error) {
+	changed, err := g.checkMigratedPointer(data, loom)
+	if err != nil || !changed {
+		return false, err
 	}
 	if err := store.WriteRaw(g.pointerPath(), data); err != nil {
 		return false, err
@@ -301,11 +362,38 @@ func (g *Guard) WriteMigratedPointer(data []byte, loom string) (bool, error) {
 	return true, nil
 }
 
-// pointerHeader is the minimal shape needed to check ownership while formats
-// may be between migration steps.
+// RemotePointerCurrent fetches the repository upstream and reports whether its
+// pointer is in supported or a newer format. A missing upstream, a missing
+// remote pointer or a failed fetch reports false.
+func (g *Guard) RemotePointerCurrent(supported formatid.ID) bool {
+	ctx := context.Background()
+	res, err := g.runner.Run(ctx, g.dir, gitx.Opts{},
+		"rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
+	if err != nil || strings.TrimSpace(res.Stdout) == "" {
+		return false
+	}
+	if _, err := g.runner.Run(ctx, g.dir, gitx.Opts{Network: true, Interactive: g.interactive},
+		"fetch"); err != nil {
+		return false
+	}
+	res, err = g.runner.Run(ctx, g.dir, gitx.Opts{}, "show", "@{u}:.trama-loomref.json")
+	if err != nil {
+		return false
+	}
+	var header struct {
+		Format formatid.ID `json:"format"`
+	}
+	if err := json.Unmarshal([]byte(res.Stdout), &header); err != nil || header.Format.IsZero() {
+		return false
+	}
+	return formatid.Compare(header.Format, supported) >= 0
+}
+
+// pointerHeader is the minimal shape needed while formats may be between
+// migration steps.
 type pointerHeader struct {
-	Format int    `json:"format"`
-	Loom   string `json:"loom"`
+	Format formatid.ID `json:"format"`
+	Loom   string      `json:"loom"`
 }
 
 // RelocatePointer rewrites a pointer that points to oldLoom so it points to

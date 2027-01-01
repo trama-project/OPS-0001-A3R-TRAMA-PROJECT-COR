@@ -109,8 +109,8 @@ func TestBooleanModifiersAcceptThreeForms(t *testing.T) {
 			}
 		}
 	}
-	if found != 6 {
-		t.Errorf("found %d boolean modifiers, want 6", found)
+	if found != 7 {
+		t.Errorf("found %d boolean modifiers, want 7", found)
 	}
 }
 
@@ -653,7 +653,7 @@ func TestCommandsCoverSpec(t *testing.T) {
 		"agent":     {"add", "remove", "list"},
 		"skill":     {"add", "update", "list", "remove", "enable", "disable", "segregate"},
 		"knowledge": {"import", "imports", "settle", "new", "assign", "list", "remove"},
-		"mcp":       {"list", "disable", "enable"},
+		"mcp":       {"add", "show", "remove", "list", "disable", "enable"},
 		"config":    {"lang", "completion"},
 		"help":      {"layers", "mcp", "completion", "modes"},
 	}

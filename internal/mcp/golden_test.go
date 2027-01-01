@@ -5,12 +5,14 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formatid"
 )
 
 func goldenDefinitions() []Definition {
 	return []Definition{{
 		Name:    "db",
-		Format:  2,
+		Format:  formatid.Legacy(2),
 		Type:    TypeLocal,
 		Command: "npx",
 		Args:    []string{"-y", "server"},
@@ -21,7 +23,7 @@ func goldenDefinitions() []Definition {
 		},
 	}, {
 		Name:    "remote",
-		Format:  2,
+		Format:  formatid.Legacy(2),
 		Type:    TypeRemote,
 		URL:     "https://${USER}:${PASS}@example.com/mcp",
 		Headers: map[string]string{"Authorization": "${TOKEN}"},

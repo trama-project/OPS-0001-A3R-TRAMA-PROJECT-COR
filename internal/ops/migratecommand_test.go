@@ -11,6 +11,7 @@ import (
 
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formatid"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/guard"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/migrate"
@@ -18,35 +19,11 @@ import (
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/store"
 )
 
-// migrationRegistry supports final for every project kind and registers each
-// step from 1 up. The steps only bump "format".
+// migrationRegistry returns the production registry. The final parameter is
+// kept for the existing call sites; migrations always target cherenkov-1.
 func migrationRegistry(t *testing.T, final int) *migrate.Registry {
 	t.Helper()
-	oldManifest, oldKnowledge := format.SupportedManifestFormat, format.SupportedKnowledgeFormat
-	oldPointer, oldState := format.SupportedPointerFormat, format.SupportedStateFormat
-	format.SupportedManifestFormat = final
-	format.SupportedKnowledgeFormat = final
-	format.SupportedPointerFormat = final
-	format.SupportedStateFormat = final
-	t.Cleanup(func() {
-		format.SupportedManifestFormat = oldManifest
-		format.SupportedKnowledgeFormat = oldKnowledge
-		format.SupportedPointerFormat = oldPointer
-		format.SupportedStateFormat = oldState
-	})
-
-	registry := migrate.NewRegistry()
-	kinds := []string{
-		migrate.KindState, migrate.KindManifest, migrate.KindKnowledge, migrate.KindPointer,
-	}
-	for _, kind := range kinds {
-		registry.SetSupported(kind, final)
-		for from := 1; from < final; from++ {
-			step := bumpFormat(from)
-			addIfNew(t, registry, kind, step)
-		}
-	}
-	return registry
+	return migrate.NewRegistry()
 }
 
 // addIfNew registers a test step unless the production registry already has one
@@ -60,7 +37,8 @@ func addIfNew(t *testing.T, registry *migrate.Registry, kind string, step migrat
 
 func bumpFormat(from int) migrate.Migration {
 	return migrate.Migration{
-		From: from,
+		From: formatid.Legacy(from),
+		To:   formatid.Legacy(from + 1),
 		Apply: func(data []byte) ([]byte, error) {
 			var doc map[string]any
 			if err := json.Unmarshal(data, &doc); err != nil {
@@ -92,13 +70,21 @@ func cleanProject(t *testing.T, r gitx.Runner) (root, clone string) {
 	if _, err := pushLoom(t, r, root, ops.LoomPushOptions{}); err != nil {
 		t.Fatalf("PushLoom: %v", err)
 	}
-	// The migration tests start from a 1.x loom, so the manifest goes back to
-	// format 1 before it is published.
+	// The migration tests start from a 1.x project: all four project files go
+	// back to format 1, the pointer is committed and pushed and the loom is
+	// published again.
+	clone = filepath.Join(root, "repos", "api")
+	downgradeFormat(t, filepath.Join(root, ".trama", "state.json"))
 	downgradeFormat(t, filepath.Join(root, "loom", "loom.json"))
+	downgradeFormat(t, filepath.Join(root, "loom", "knowledge", "main", "knowledge.json"))
+	downgradeFormat(t, filepath.Join(clone, ".trama-loomref.json"))
+	run(t, r, clone, "add", "--", ".trama-loomref.json")
+	run(t, r, clone, "commit", "-m", "legacy pointer")
+	run(t, r, clone, "push", "origin", "main")
 	if _, err := pushLoom(t, r, root, ops.LoomPushOptions{}); err != nil {
 		t.Fatalf("PushLoom after downgrade: %v", err)
 	}
-	return root, filepath.Join(root, "repos", "api")
+	return root, clone
 }
 
 // downgradeFormat rewrites the format integer of a JSON file to 1.
@@ -128,14 +114,14 @@ func migrateProject(t *testing.T, r gitx.Runner, opts ops.MigrateOptions) (ops.M
 	return ops.MigrateProject(r, opts)
 }
 
-func fileFormat(t *testing.T, path string) int {
+func fileFormat(t *testing.T, path string) formatid.ID {
 	t.Helper()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var header struct {
-		Format int `json:"format"`
+		Format formatid.ID `json:"format"`
 	}
 	if err := json.Unmarshal(data, &header); err != nil {
 		t.Fatal(err)
@@ -184,14 +170,15 @@ func TestMigrateProjectFull(t *testing.T) {
 	if result.Agents != 1 {
 		t.Errorf("agents = %d, want 1", result.Agents)
 	}
+	cherenkov1 := formatid.ID{Family: "cherenkov", Version: 1}
 	for _, path := range projectFiles(root) {
-		if got := fileFormat(t, path); got != 2 {
-			t.Errorf("%s format = %d, want 2", path, got)
+		if got := fileFormat(t, path); got != cherenkov1 {
+			t.Errorf("%s format = %s, want cherenkov-1", path, got.String())
 		}
 	}
 	for _, original := range []string{"state.json", "loom.json", "knowledge.json", "pointers/api.json"} {
-		if got := fileFormat(t, filepath.Join(result.Backup, filepath.FromSlash(original))); got != 1 {
-			t.Errorf("backup %s format = %d, want 1", original, got)
+		if got := fileFormat(t, filepath.Join(result.Backup, filepath.FromSlash(original))); got != formatid.Legacy(1) {
+			t.Errorf("backup %s format = %s, want -1", original, got.String())
 		}
 	}
 	if got := treeHashOf(t, clone); got != before {
@@ -220,8 +207,8 @@ func TestMigrateProjectChain(t *testing.T) {
 		t.Fatalf("migrated = %d, want 4", result.Migrated)
 	}
 	for _, path := range projectFiles(root) {
-		if got := fileFormat(t, path); got != 3 {
-			t.Errorf("%s format = %d, want 3", path, got)
+		if got := fileFormat(t, path); got != (formatid.ID{Family: "cherenkov", Version: 1}) {
+			t.Errorf("%s format = %s, want cherenkov-1", path, got.String())
 		}
 	}
 }
@@ -235,10 +222,7 @@ func TestMigrateProjectMissingMigration(t *testing.T) {
 	}
 
 	registry := migrate.NewRegistry()
-	for _, kind := range []string{migrate.KindState, migrate.KindManifest, migrate.KindKnowledge, migrate.KindPointer} {
-		registry.SetSupported(kind, 3)
-		addIfNew(t, registry, kind, bumpFormat(1))
-	}
+	registry.SetSupported(migrate.KindManifest, formatid.ID{Family: "cherenkov", Version: 2})
 	restore := migrate.SetDefault(registry)
 	defer restore()
 
@@ -256,14 +240,16 @@ func TestMigrateProjectBrokenMigration(t *testing.T) {
 	root, _ := cleanProject(t, r)
 
 	registry := migrate.NewRegistry()
-	for _, kind := range []string{migrate.KindState, migrate.KindManifest, migrate.KindKnowledge, migrate.KindPointer} {
-		registry.SetSupported(kind, 2)
-		addIfNew(t, registry, kind, migrate.Migration{
-			From: 1,
-			Apply: func(data []byte) ([]byte, error) {
-				return []byte(`{"format":3}`), nil
-			},
-		})
+	cherenkov2 := formatid.ID{Family: "cherenkov", Version: 2}
+	registry.SetSupported(migrate.KindManifest, cherenkov2)
+	if err := registry.Add(migrate.KindManifest, migrate.Migration{
+		From: formatid.ID{Family: "cherenkov", Version: 1},
+		To:   cherenkov2,
+		Apply: func(data []byte) ([]byte, error) {
+			return []byte(`{"format":"cherenkov-3"}`), nil
+		},
+	}); err != nil {
+		t.Fatal(err)
 	}
 	restore := migrate.SetDefault(registry)
 	defer restore()
@@ -347,13 +333,13 @@ func TestMigrateProjectDryRun(t *testing.T) {
 	}
 }
 
-func TestMigrateProjectPointerFailureRestores(t *testing.T) {
+func TestMigrateProjectPointerPreflightFailureChangesNothing(t *testing.T) {
 	r := newRunnerWithHome(t, true)
 	root, clone := cleanProject(t, r)
 
-	// A foreign pointer makes the guarded pointer write fail before any commit.
+	// A foreign pointer is rejected by the preflight before any backup or write.
 	pointerPath := filepath.Join(clone, ".trama-loomref.json")
-	if err := store.WriteJSON(pointerPath, format.Pointer{Format: 1, Loom: "https://github.com/other/loom"}); err != nil {
+	if err := store.WriteJSON(pointerPath, format.Pointer{Format: formatid.Legacy(1), Loom: "https://github.com/other/loom"}); err != nil {
 		t.Fatal(err)
 	}
 	before := map[string][]byte{}
@@ -365,16 +351,16 @@ func TestMigrateProjectPointerFailureRestores(t *testing.T) {
 	defer restore()
 
 	result, err := migrateProject(t, r, ops.MigrateOptions{Root: root})
-	var ferr *failure.Error
-	if !errors.As(err, &ferr) || ferr.Code != failure.CodeMigrateFailed {
-		t.Fatalf("error = %v, want E_MIGRATE_FAILED", err)
+	requireFailure(t, err, failure.CodePointerForeign, "error.pointer.foreign")
+	if result.Backup != "" {
+		t.Errorf("preflight created a backup: %q", result.Backup)
 	}
-	if ferr.Params["backup"] != result.Backup {
-		t.Errorf("backup param = %q, result %q", ferr.Params["backup"], result.Backup)
+	if entries, err := os.ReadDir(filepath.Join(root, ".trama", "backup")); err == nil && len(entries) != 0 {
+		t.Errorf("preflight created backup entries: %v", entries)
 	}
 	for _, path := range projectFiles(root) {
 		if string(readFile(t, path)) != string(before[path]) {
-			t.Errorf("%s was not restored", path)
+			t.Errorf("%s changed after a failed preflight", path)
 		}
 	}
 }
@@ -412,7 +398,7 @@ func TestMigrateProjectPreservesPointerOwnershipFields(t *testing.T) {
 	if err := store.ReadJSON(path, &pointer); err != nil {
 		t.Fatal(err)
 	}
-	if pointer.Format != 2 || pointer.Loom == "" {
+	if pointer.Format != (formatid.ID{Family: "cherenkov", Version: 1}) || pointer.Loom == "" {
 		t.Errorf("pointer = %+v", pointer)
 	}
 }
@@ -454,8 +440,8 @@ func TestMigrateMCPReposFilter(t *testing.T) {
 	if _, err := migrateProject(t, r, ops.MigrateOptions{Root: root}); err != nil {
 		t.Fatalf("MigrateProject: %v", err)
 	}
-	if got := fileFormat(t, mcpPath); got != 2 {
-		t.Errorf("mcp format = %d, want 2", got)
+	if got := fileFormat(t, mcpPath); got != (formatid.ID{Family: "cherenkov", Version: 1}) {
+		t.Errorf("mcp format = %s, want cherenkov-1", got.String())
 	}
 	var doc map[string]any
 	if err := json.Unmarshal(readFile(t, mcpPath), &doc); err != nil {
@@ -493,7 +479,7 @@ func TestBackupIncludesLayersAndMCP(t *testing.T) {
 	r := newRunnerWithHome(t, true)
 	root := newLoomProject(t, r, newEmptyBare(t, r))
 	addLayer(t, root, "backend", format.Knowledge{
-		Format: 1, Skills: []string{}, Agents: []string{},
+		Format: formatid.Legacy(1), Skills: []string{}, Agents: []string{},
 		Expose: format.Expose{Documents: []string{}, Tools: []string{}},
 	}, map[string]string{"AGENTS.md": "# backend\n"})
 	write(t, filepath.Join(root, "loom"), "knowledge/main/mcp/shared.json",

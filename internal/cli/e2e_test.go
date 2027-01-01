@@ -14,10 +14,10 @@ import (
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/driver"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/failure"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/format"
+	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/formatid"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/gitx"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/guard"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/i18n"
-	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/migrate"
 	"github.com/trama-project/OPS-0001-A3R-TRAMA-PROJECT-COR/internal/urlnorm"
 )
 
@@ -332,16 +332,8 @@ func TestEndToEndM4(t *testing.T) {
 		return stdout.String(), stderr.String(), code
 	}
 
-	// A creates the project and publishes the format-1 loom.
-	oldManifest, oldKnowledge := format.SupportedManifestFormat, format.SupportedKnowledgeFormat
-	format.SupportedManifestFormat, format.SupportedKnowledgeFormat = 1, 1
-	restoreDefaultRegistry := migrate.SetDefault(migrate.NewRegistry())
-	defer restoreDefaultRegistry()
-	defer func() {
-		format.SupportedManifestFormat = oldManifest
-		format.SupportedKnowledgeFormat = oldKnowledge
-	}()
-
+	// A creates the project and publishes the loom in the historical 1.x
+	// formats.
 	workA := t.TempDir()
 	t.Chdir(workA)
 	rootA := filepath.Join(workA, "demo")
@@ -352,72 +344,65 @@ func TestEndToEndM4(t *testing.T) {
 	if stdout, stderr, code := run("repo", ":add", apiURL); code != 0 || stderr != "" {
 		t.Fatalf("A repo :add = %q/%q/%d", stdout, stderr, code)
 	}
-	if stdout, stderr, code := run("loom", ":push"); code != 0 || stderr != "" {
-		t.Fatalf("A first loom :push = %q/%q/%d", stdout, stderr, code)
+	cloneA := filepath.Join(rootA, "repos", "api")
+	for _, path := range []string{
+		filepath.Join(rootA, ".trama", "state.json"),
+		filepath.Join(rootA, "loom", "loom.json"),
+		filepath.Join(rootA, "loom", "knowledge", "main", "knowledge.json"),
+		filepath.Join(cloneA, ".trama-loomref.json"),
+	} {
+		setFileFormat(t, path, 1)
+	}
+	runGit(t, r, cloneA, "add", "--", ".trama-loomref.json")
+	runGit(t, r, cloneA, "commit", "-m", "legacy pointer")
+	runGit(t, r, cloneA, "push", "origin", "main")
+	if stdout, _, code := run("loom", ":push"); code != 0 {
+		t.Fatalf("A first loom :push = %q/%d", stdout, code)
 	}
 
-	// B joins while the loom is still format 1.
+	// B joins while the loom is still in the historical formats. The local
+	// state it writes is already in the current format.
 	joinDir := t.TempDir()
 	t.Chdir(workA)
 	if stdout, stderr, code := run("project", ":join", "--dir", joinDir, loomURL); code != 0 || stderr != "" {
 		t.Fatalf("B project :join = %q/%q/%d", stdout, stderr, code)
 	}
 	rootB := filepath.Join(joinDir, "demo")
-
-	// The "new" binary understands format 2 for the shared files.
-	setSupport := func(value int) {
-		format.SupportedManifestFormat = value
-		format.SupportedKnowledgeFormat = value
+	cloneB := filepath.Join(rootB, "repos", "api")
+	cherenkov1 := formatid.ID{Family: "cherenkov", Version: 1}
+	if got := fileFormatOf(t, filepath.Join(rootB, ".trama", "state.json")); got != cherenkov1 {
+		t.Fatalf("B state.json format = %s, want cherenkov-1", got)
 	}
-	newRegistry := func() *migrate.Registry {
-		registry := migrate.NewRegistry()
-		step := migrate.Migration{
-			From: 1,
-			Apply: func(data []byte) ([]byte, error) {
-				var doc map[string]any
-				if err := json.Unmarshal(data, &doc); err != nil {
-					return nil, err
-				}
-				doc["format"] = 2
-				return json.Marshal(doc)
-			},
-		}
-		registry.SetSupported(migrate.KindKnowledge, 2)
-		if err := registry.Add(migrate.KindKnowledge, step); err != nil {
-			t.Fatal(err)
-		}
-		return registry
+	if got := fileFormatOf(t, filepath.Join(rootB, "loom", "loom.json")); got != formatid.Legacy(1) {
+		t.Fatalf("B loom.json format = %s, want -1 (old loom kept)", got)
 	}
 
-	setSupport(2)
-	restoreRegistry := migrate.SetDefault(newRegistry())
-	defer restoreRegistry()
-
-	// A migrates and publishes the format-2 loom.
+	// A migrates the whole project and publishes the migrated loom.
 	t.Chdir(rootA)
 	stdout, stderr, code := run("project", ":migrate")
 	if code != 0 || stderr != "" {
 		t.Fatalf("A project :migrate = %q/%q/%d", stdout, stderr, code)
 	}
-	if got := fileFormatOf(t, filepath.Join(rootA, "loom", "loom.json")); got != 2 {
-		t.Fatalf("A loom.json format = %d, want 2", got)
+	if got := fileFormatOf(t, filepath.Join(rootA, "loom", "loom.json")); got != cherenkov1 {
+		t.Fatalf("A loom.json format = %s, want cherenkov-1", got)
 	}
 	if stdout, stderr, code = run("loom", ":push"); code != 0 || stderr != "" {
 		t.Fatalf("A migrated loom :push = %q/%q/%d", stdout, stderr, code)
 	}
 
-	// The old binary refuses the migrated loom without touching HEAD.
-	setSupport(1)
-	oldRegistry := migrate.NewRegistry()
-	restoreOld := migrate.SetDefault(oldRegistry)
+	// An older binary that does not know Cherenkov refuses the migrated loom
+	// without touching HEAD.
+	oldManifest, oldKnowledge := format.SupportedManifestFormat, format.SupportedKnowledgeFormat
+	format.SupportedManifestFormat, format.SupportedKnowledgeFormat = formatid.Legacy(1), formatid.Legacy(1)
 	t.Chdir(rootB)
 	headBefore := runGit(t, r, filepath.Join(rootB, "loom"), "rev-parse", "HEAD")
 	stdout, stderr, code = run("loom", ":pull")
+	format.SupportedManifestFormat, format.SupportedKnowledgeFormat = oldManifest, oldKnowledge
 	if code != 1 || stdout != "" {
 		t.Fatalf("B old loom :pull = %q/%q/%d, want E_FORMAT_NEWER", stdout, stderr, code)
 	}
 	wantNewer := errLine(i18n.T("en", "error.format.newer", map[string]string{
-		"file": "loom.json", "found": "2", "supported": "1",
+		"file": "loom.json", "found": "cherenkov-1", "supported": "-1",
 	}))
 	if stderr != wantNewer {
 		t.Errorf("B old pull stderr = %q, want %q", stderr, wantNewer)
@@ -425,19 +410,20 @@ func TestEndToEndM4(t *testing.T) {
 	if got := runGit(t, r, filepath.Join(rootB, "loom"), "rev-parse", "HEAD"); got != headBefore {
 		t.Errorf("B HEAD moved from %s to %s", headBefore, got)
 	}
-	restoreOld()
 
-	// The new binary pulls cleanly and has nothing to migrate.
-	setSupport(2)
-	restoreNew := migrate.SetDefault(newRegistry())
-	defer restoreNew()
-	stdout, stderr, code = run("loom", ":pull")
-	if code != 0 || stderr != "" {
+	// The current binary pulls the migrated loom. Its old local pointer is now
+	// behind the remote one, so project :migrate asks for git pull first.
+	if stdout, stderr, code = run("loom", ":pull"); code != 0 || stderr != "" {
 		t.Fatalf("B new loom :pull = %q/%q/%d", stdout, stderr, code)
 	}
-	if got := fileFormatOf(t, filepath.Join(rootB, "loom", "loom.json")); got != 2 {
-		t.Fatalf("B loom.json format = %d, want 2", got)
+	if got := fileFormatOf(t, filepath.Join(rootB, "loom", "loom.json")); got != cherenkov1 {
+		t.Fatalf("B loom.json format = %s, want cherenkov-1", got)
 	}
+	stdout, stderr, code = run("project", ":migrate")
+	if code != 1 || stderr != errLine(i18n.T("en", "error.migrate.pointer_remote", map[string]string{"repo": "api"})) {
+		t.Errorf("B project :migrate before git pull = %q/%q/%d", stdout, stderr, code)
+	}
+	runGit(t, r, cloneB, "pull")
 	stdout, stderr, code = run("project", ":migrate")
 	wantUpToDate := "[ok] " + i18n.T("en", "cli.project.migrate.up_to_date", nil) + "\n"
 	if stdout != wantUpToDate || stderr != "" || code != 0 {
@@ -458,14 +444,14 @@ func TestEndToEndM4(t *testing.T) {
 	}
 }
 
-func fileFormatOf(t *testing.T, path string) int {
+func fileFormatOf(t *testing.T, path string) formatid.ID {
 	t.Helper()
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var header struct {
-		Format int `json:"format"`
+		Format formatid.ID `json:"format"`
 	}
 	if err := json.Unmarshal(raw, &header); err != nil {
 		t.Fatal(err)
