@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -306,6 +307,15 @@ func pln0035RunPowerShell(t *testing.T, exe, script string, extra map[string]str
 	}
 	cmd := exec.Command(exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath)
 	cmd.Env = pln0035PowerShellEnvs(extra)
+	if exe == "powershell" {
+		// A PowerShell 7 parent (as on the CI runner) leaves its module path in
+		// the environment, and Windows PowerShell 5.1 cannot load those modules.
+		// Without the variable, 5.1 builds its own default.
+		cmd.Env = slices.DeleteFunc(cmd.Env, func(kv string) bool {
+			key, _, _ := strings.Cut(kv, "=")
+			return strings.EqualFold(key, "PSModulePath")
+		})
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
